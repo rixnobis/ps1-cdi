@@ -31,6 +31,7 @@ SOFTWARE.
 namespace cdi {
 
 typedef m68k::GuestBus Guest;
+typedef uint32_t __attribute__((may_alias)) Native;
 
 void Display::flush() {
     if (m_first < m_line) m_sink->lines(*this, m_first, m_line - 1);
@@ -52,7 +53,7 @@ void Display::execute(int path, uint32_t instruction) {
         case 0x10:
             return;
         case 0x20:
-            m_row[path] = v;
+            m_row[path] = v & ~3;
             return;
         case 0x40:
             m_pixels[path] = v;
@@ -111,6 +112,43 @@ void Display::execute(int path, uint32_t instruction) {
     }
 }
 
+// Goes on as long as the rows of the LCT do nothing and didn't do anything last
+// time. That's most of them, so this keeps everything in registers. Returns the
+// first line that is still to be done.
+int Display::skipIdle(int line, int lines, int width) {
+    uint32_t row0 = m_row[0], row1 = m_row[1], at0 = m_pixels[0], at1 = m_pixels[1];
+    if ((at0 == c_behind && plane[0].runs != 2) || (at1 == c_behind && plane[1].runs != 2)) return line;
+    const uint32_t step0 = at0 && plane[0].runs != 2 ? width / plane[0].repeat : 0;
+    const uint32_t step1 = at1 && plane[1].runs != 2 ? width / plane[1].repeat : 0;
+    const uint32_t *idle0 = m_idle[0] + line, *idle1 = m_idle[1] + line;
+    uint32_t *start0 = start[0] + line, *start1 = start[1] + line;
+    // Nobody wrote to the rows below these addresses.
+    uint32_t clean0 = 0, clean1 = 0;
+    auto quiet = [](uint32_t row, uint32_t idle, uint32_t& clean) {
+        if (row != idle) return false;
+        if (!row || row < clean) return true;
+        clean = ((row + 31) | 511) - 30;
+        // From two bytes earlier, as translated code marks a long only where it starts.
+        return !Guest::written[((row - 2) >> 9) & 4095] && !Guest::written[((row + 31) >> 9) & 4095];
+    };
+    const bool behind0 = at0 && plane[0].runs == 2, behind1 = at1 && plane[1].runs == 2;
+    for (; line < lines && quiet(row0, *idle0, clean0) && quiet(row1, *idle1, clean1); line++) {
+        idle0++;
+        idle1++;
+        if (row0) row0 += 32;
+        if (row1) row1 += 32;
+        *start0++ = at0;
+        *start1++ = at1;
+        at0 = behind0 ? c_behind : at0 + step0;
+        at1 = behind1 ? c_behind : at1 + step1;
+    }
+    m_row[0] = row0;
+    m_row[1] = row1;
+    m_pixels[0] = at0;
+    m_pixels[1] = at1;
+    return line;
+}
+
 bool Display::run(int lines, int width, Sink& sink) {
     m_sink = &sink;
     m_first = m_line = 0;
@@ -124,37 +162,43 @@ bool Display::run(int lines, int width, Sink& sink) {
             p.coding = Off;
             continue;
         }
-        for (uint32_t n = 0; n < p.fieldCount; n++) execute(i, Guest::get32(p.field + n * 4));
+        for (uint32_t n = 0; n < p.fieldCount; n++) {
+            const uint32_t v = Guest::get32(p.field + n * 4);
+            // Mostly colors, the same ones as in the last field.
+            if (v >> 30 == 2 && clut[(m_bank[i] << 6) | ((v >> 24) & 63)] == (v & 0xffffff)) continue;
+            execute(i, v);
+        }
     }
-    for (; m_line < lines; m_line++) {
+    while ((m_line = skipIdle(m_line, lines, width)) < lines) {
         for (int i = 0; i < 2; i++) {
             const uint32_t row = m_row[i];
+            uint32_t& idle = m_idle[i][m_line];
+            idle = 0;
             if (!row) continue;
             if (!Guest::ok(row) || !Guest::ok(row + 31)) {
                 m_row[i] = 0;
                 continue;
             }
+            idle = row;
             m_row[i] = row + 32;  // unless a link in the row says otherwise
-            for (uint32_t at = row; at < row + 32; at += 4) {
-                if (Guest::get16(at) != 0x1000) execute(i, Guest::get32(at));
+            // Most of them do nothing, so look at whole words, as they are in memory.
+            const Native* cell = reinterpret_cast<const Native*>(Guest::host(row));
+            for (const Native* end = cell + 8; cell < end; cell++) {
+                const uint32_t v = *cell;
+                if ((v & 0xffff) == 0x1000) continue;
+                idle = 0;
+                execute(i, v << 16 | v >> 16);
             }
         }
         for (int i = 0; i < 2; i++) {
             const Plane& p = plane[i];
             uint32_t at = m_pixels[i];
+            // The change of p.runs has sent all of the run-length lines out.
+            if (at == c_behind && p.runs != 2) at = sink.behind(i);
             start[i][m_line] = at;
-            if (!at) continue;
-            if (p.runs == 2) {
-                // A run-length line ends with a run of length zero.
-                for (int n = 0; n < width && Guest::ok(at + 1); n++) {
-                    const uint32_t b = Guest::get8(at++);
-                    if ((b & 0x80) && Guest::get8(at++) == 0) break;
-                }
-            } else {
-                at += width / p.repeat;
-            }
-            m_pixels[i] = at;
+            if (at) m_pixels[i] = p.runs == 2 ? c_behind : at + width / p.repeat;
         }
+        m_line++;
     }
     flush();
     return m_signal;

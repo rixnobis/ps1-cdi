@@ -61,6 +61,22 @@ inline uint32_t unpackRunsPlain(uint32_t from, uint8_t* to, uint32_t width, uint
     return from;
 }
 
+// Only finds the end of the lines.
+inline uint32_t skipRuns(uint32_t from, uint32_t width, uint32_t lines, uint32_t limit) {
+    for (; lines; lines--) {
+        for (uint32_t x = 0;;) {
+            if (x >= width && from >= limit) return 0;
+            uint32_t count = 1;
+            if (m68k::GuestBus::get8(from++) & 0x80) {
+                count = m68k::GuestBus::get8(from++);
+                if (!count) break;
+            }
+            x += count;
+        }
+    }
+    return from;
+}
+
 #ifdef M68K_HOST
 inline uint32_t unpackRuns(uint32_t from, uint8_t* to, uint32_t width, uint32_t lines, uint32_t limit) {
     return unpackRunsPlain(from, to, width, lines, limit);

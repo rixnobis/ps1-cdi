@@ -7,5 +7,10 @@ M68K = m68k-linux-gnu-
 	python3 ../tools/mkmodule.py $*.bin $@
 	rm $*.o $*.bin
 
-all: hello.mod
+# The picture of fox.s. This one needs numpy and Pillow for Python too.
+fox.mod: fox.rl7
+fox.rl7: fox.py
+	python3 fox.py .
+
+all: hello.mod fox.mod
 .PHONY: all

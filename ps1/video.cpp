@@ -26,7 +26,9 @@ SOFTWARE.
 
 #include "video.hh"
 
+#include "common/hardware/counters.h"
 #include "m68k/bus.hh"
+#include "os/runlength.hh"
 #include "psyqo/hardware/gpu.hh"
 
 namespace video {
@@ -40,7 +42,7 @@ namespace {
 constexpr int c_textureX = 384;  // 192 columns for each plane, rows 0 to 239
 constexpr int c_clutX = 384;     // 256 columns for each plane, rows 256 to 511
 
-alignas(4) uint32_t s_rows[8][c_width / 4];
+alignas(4) uint32_t s_rows[Renderer::c_groups][Renderer::c_groupRows][c_width / 4];
 alignas(4) uint16_t s_clut[256];
 
 // A level of a CD-i color, which goes from 16 to 235, as five bits.
@@ -77,7 +79,6 @@ uint32_t* Renderer::reserve(unsigned words) {
 }
 
 void Renderer::begin() {
-    m_gpu.waitChainIdle();
     stats = {};
     m_node = 0;
     m_clut[0] = m_clut[1] = 0;
@@ -93,35 +94,128 @@ void Renderer::begin() {
 }
 
 void Renderer::end() {
+    drain();
     for (unsigned i = 0; i <= m_node; i++) m_gpu.chain(m_buffers[m_gpu.getParity()][i]);
     uint32_t* w = reinterpret_cast<uint32_t*>(Guest::written);
     for (unsigned i = 0; i < sizeof(Guest::written) / 4; i++) w[i] = 0;
 }
 
+// Where the next row goes.
+uint32_t* Renderer::room() { return s_rows[m_in % c_groups][m_pending]; }
+
+// Ends the group; its last row is the one above `next`.
+void Renderer::upload(int plane, int next) {
+    if (!m_pending) return;
+    m_groups[m_in % c_groups] = {.x = int16_t(c_textureX + plane * c_width / 2),
+                                 .y = int16_t(next - m_pending),
+                                 .rows = int16_t(m_pending)};
+    stats.rows += m_pending;
+    m_pending = 0;
+    m_in = m_in + 1;
+    do {
+        start();
+    } while (m_in - m_out == c_groups);
+}
+
+// Sends one group, and the interrupt at its end sends the next one.
+void Renderer::send() {
+    const unsigned n = m_out % c_groups;
+    const Group& g = m_groups[n];
+    m_gpu.uploadToVRAM(
+        reinterpret_cast<uint16_t*>(s_rows[n]), {.pos = {{.x = g.x, .y = g.y}}, .size = {{.w = c_width / 2, .h = g.rows}}},
+        [this]() {
+            m_out = m_out + 1;
+            if (m_out != m_in) {
+                send();
+            } else {
+                m_sending = false;
+            }
+        },
+        psyqo::DMA::FROM_ISR);
+}
+
+void Renderer::start() {
+    if (m_sending || m_out == m_in || m_gpu.isChainTransferring()) return;
+    // The GPU may still be drawing from the texture. Don't wait for it here.
+    constexpr uint32_t c_ready = 0x14000000;
+    if ((psyqo::Hardware::GPU::Ctrl & c_ready) != c_ready) return;
+    m_sending = true;
+    send();
+}
+
+void Renderer::drain() {
+    while (m_sending || m_out != m_in) start();
+}
+
+void Renderer::unpackRows(const Display& d, int plane, int first, int last) {
+    const uint32_t limit = Guest::low + Guest::size;
+    uint32_t* const shown = m_shown[plane];
+    uint32_t at = m_behind[plane];
+    for (int y = first, count; y <= last; y += count) {
+        if (d.start[plane][y] != Display::c_behind) at = d.start[plane][y];
+        for (count = 1; count < 8 && y + count <= last && d.start[plane][y + count] == Display::c_behind;) count++;
+        if (!Guest::ok(at)) {
+            at = 0;
+            upload(plane, y);
+            continue;
+        }
+        const uint32_t group = 0x80000000 | at;
+        bool same = shown[y] == (group | count << 24);
+        for (int i = 1; same && i < count; i++) same = shown[y + i] == (group | (8 + i) << 24);
+        // From two bytes earlier, as in copyRows().
+        for (uint32_t block = (at - 2) >> 9; same && block <= (m_end[plane][y] - 1) >> 9; block++) {
+            same = !Guest::written[block & 4095];
+        }
+        if (same) {
+            at = m_end[plane][y];
+            upload(plane, y);
+            continue;
+        }
+        if (m_pending + count > c_groupRows) upload(plane, y);
+#ifdef STATS
+        const uint16_t before = COUNTERS[1].value;
+#endif
+        at = cdi::unpackRuns(at, reinterpret_cast<uint8_t*>(room()), c_width, count, limit);
+#ifdef STATS
+        stats.unpacking += (uint16_t)(COUNTERS[1].value - before);
+#endif
+        m_pending += count;
+        m_end[plane][y] = at;
+        shown[y] = at ? group | count << 24 : 0;
+        for (int i = 1; i < count; i++) shown[y + i] = group | (8 + i) << 24;
+    }
+    upload(plane, last + 1);
+    m_behind[plane] = at;
+}
+
+// For lines that nobody sees, but the ones below them may start at their end.
+void Renderer::skipRows(const Display& d, int plane, int first, int last) {
+    uint32_t at = m_behind[plane];
+    for (int y = first; y <= last; y++) {
+        if (d.start[plane][y] != Display::c_behind) at = d.start[plane][y];
+        at = Guest::ok(at) ? cdi::skipRuns(at, c_width, 1, Guest::low + Guest::size) : 0;
+    }
+    m_behind[plane] = at;
+}
+
 void Renderer::copyRows(const Display& d, int plane, int first, int last) {
-    int pending = 0;
-    auto flush = [&](int next) {
-        if (!pending) return;
-        m_gpu.uploadToVRAM(reinterpret_cast<uint16_t*>(s_rows),
-                           {.pos = {{.x = int16_t(c_textureX + plane * c_width / 2), .y = int16_t(next - pending)}},
-                            .size = {{.w = c_width / 2, .h = int16_t(pending)}}});
-        stats.rows += pending;
-        pending = 0;
-    };
     for (int y = first; y <= last; y++) {
         const uint32_t from = d.start[plane][y];
         // From two bytes earlier, as translated code marks a long only where it
         // starts.
         const uint8_t* written = Guest::written + (((from - 2) >> 9) & 4095);
         if (from == m_shown[plane][y] && !written[0] && !((((from - 2) & 511) + c_width + 2 > 512) && written[1])) {
-            flush(y);
+            upload(plane, y);
             continue;
         }
         m_shown[plane][y] = from;
-        if (!Guest::ok(from) || !Guest::ok(from + c_width)) continue;
+        if (!Guest::ok(from) || !Guest::ok(from + c_width)) {
+            upload(plane, y);
+            continue;
+        }
         // The words of the program are in our byte order, so the two pixels
         // of each one have to change places.
-        uint32_t* to = s_rows[pending];
+        uint32_t* to = room();
         if ((from & 3) == 0) {
             const uint32_t* in = reinterpret_cast<const uint32_t*>(Guest::host(from));
             constexpr uint32_t c_even = 0x00ff00ff;
@@ -135,17 +229,24 @@ void Renderer::copyRows(const Display& d, int plane, int first, int last) {
                         Guest::get8(at + 3) << 24;
             }
         }
-        if (++pending == 8) flush(y + 1);
+        if (++m_pending == c_groupRows) upload(plane, y + 1);
     }
-    flush(last + 1);
+    upload(plane, last + 1);
 }
 
 // Returns the CLUT field of a primitive for the current colors.
 uint32_t Renderer::clut(const Display& d, int plane) {
     const Display::Plane& p = d.plane[plane];
     const uint32_t base = m_gpu.getParity() ? c_cluts : 0;
+    uint32_t& kept = m_clutKept[m_gpu.getParity()][plane];
+    if (m_clut[plane] == 0 && kept == d.version) {
+        // Still there from two frames ago.
+        m_clutVersion[plane] = d.version;
+        m_clut[plane] = 1;
+    }
     if (m_clutVersion[plane] != d.version && m_clut[plane] < c_cluts) {
         m_clutVersion[plane] = d.version;
+        if (m_clut[plane] == 0) kept = d.version;
         const int first = p.coding == Display::Clut8 ? 0 : p.coding == Display::Clut7Dual ? d.upperBanks * 128 : plane * 128;
         const int count = p.coding == Display::Clut8 ? 256 : 128;
         const uint32_t care = ~p.mask & 0xfcfcfc;
@@ -159,6 +260,8 @@ uint32_t Renderer::clut(const Display& d, int plane) {
                             c_levels.five[c & 255] << 10;
             }
         }
+        drain();
+        m_gpu.waitChainIdle();
         m_gpu.uploadToVRAM(s_clut, {.pos = {{.x = int16_t(c_clutX + plane * 256),
                                              .y = int16_t(256 + base + m_clut[plane])}},
                                     .size = {{.w = int16_t(count), .h = 1}}});
@@ -169,17 +272,20 @@ uint32_t Renderer::clut(const Display& d, int plane) {
 
 void Renderer::draw(const Display& d, int plane, int first, int last, bool blend) {
     const Display::Plane& p = d.plane[plane];
-    if (p.transparency == 0 || !d.start[plane][first]) return;
-    switch (p.coding) {
-        case Display::Clut8:
-        case Display::Clut7:
-        case Display::Clut7Dual:
-            break;
-        default:
-            return;  // the other codings are not there yet
+    if (!d.start[plane][first]) return;
+    const bool clut7 = p.coding == Display::Clut7 || p.coding == Display::Clut7Dual;
+    // The other codings are not there yet.
+    const bool drawn = p.transparency && !p.depth && (p.runs == 2 ? clut7 : !p.runs && (clut7 || p.coding == Display::Clut8));
+    if (p.runs == 2) {
+        if (!drawn) {
+            skipRows(d, plane, first, last);
+            return;
+        }
+        unpackRows(d, plane, first, last);
+    } else {
+        if (!drawn) return;
+        copyRows(d, plane, first, last);
     }
-    if (p.runs || p.depth) return;
-    copyRows(d, plane, first, last);
     const uint32_t colors = clut(d, plane) << 16, level = (p.factor * 128 + 31) / 63;
     const uint32_t command = (blend ? 0x66000000 : 0x64000000) | level * 0x010101;
     for (int half = 0; half < 2; half++) {
@@ -199,9 +305,10 @@ void Renderer::lines(const Display& d, int first, int last) {
     const uint32_t level = (d.backdrop & 8) ? 255 : 128;
     uint32_t* w = reserve(3);
     if (!w) return;
-    w[0] = 0x60000000 | ((d.backdrop & 4) ? level : 0) | ((d.backdrop & 2) ? level << 8 : 0) |
+    // A fill is much quicker than a rectangle, but takes places in video memory.
+    w[0] = 0x02000000 | ((d.backdrop & 4) ? level : 0) | ((d.backdrop & 2) ? level << 8 : 0) |
            ((d.backdrop & 1) ? level << 16 : 0);
-    w[1] = first << 16;
+    w[1] = (first + (m_gpu.getParity() ? 0 : 256)) << 16;
     w[2] = (last - first + 1) << 16 | c_width;
     draw(d, d.frontB ? 0 : 1, first, last, false);
     draw(d, d.frontB ? 1 : 0, first, last, d.mix);

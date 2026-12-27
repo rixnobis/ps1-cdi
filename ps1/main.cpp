@@ -152,6 +152,7 @@ class MainScene final : public psyqo::Scene {
 MainScene s_scene;
 #ifdef STATS
 uint32_t s_busy;  // scanlines spent in the program and its system calls
+uint32_t s_drawing, s_unpacking, s_took, s_most, s_late;
 #endif
 
 void App::prepare() {
@@ -195,7 +196,7 @@ void MainScene::frame() {
         } while (status == cdi::System::Status::Running && scanlines() - start < 200);
 #ifdef STATS
         const uint32_t took = scanlines() - start, count = s_system.instructions() - before;
-        s_busy += took;
+        s_busy += s_took = took;
         if (count > 10000) {
 #ifdef M68K_JIT
             const auto& t = m68k::jit::g_stats;
@@ -221,16 +222,26 @@ void MainScene::frame() {
     }
     if (s_system.shown()) {
         s_renderer.begin();
+#ifdef STATS
+        const uint32_t began = scanlines();
+#endif
         s_system.field(s_renderer);
         s_renderer.end();
 #ifdef STATS
+        const uint32_t drawing = scanlines() - began;
+        s_drawing += drawing;
+        if (s_took + drawing > s_most) s_most = s_took + drawing;
+        if (s_took + drawing > 262) s_late++;
+        s_unpacking += s_renderer.stats.unpacking;
         static uint32_t s_frames, s_before, s_start, s_rows;
         s_rows += s_renderer.stats.rows;
         if (++s_frames == 60) {
             const uint32_t now = scanlines(), count = s_system.instructions();
             ramsyscall_printf("60 fields in %u lines, %u of them for %u instructions, %u rows copied, %u runs in the last\n",
                               now - s_start, s_busy, count - s_before, s_rows, s_renderer.stats.runs);
-            s_frames = s_rows = s_busy = 0;
+            ramsyscall_printf("  %u lines for the picture, %u of them to unpack it; %u in the longest field, %u too long\n",
+                              s_drawing, s_unpacking, s_most, s_late);
+            s_frames = s_rows = s_busy = s_drawing = s_unpacking = s_most = s_late = 0;
             s_start = now;
             s_before = count;
         }

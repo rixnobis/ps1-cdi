@@ -35,6 +35,7 @@ SOFTWARE.
 #include <time.h>
 #include <unistd.h>
 
+#include "os/runlength.hh"
 #include "os/system.hh"
 
 #ifdef M68K_JIT
@@ -73,10 +74,20 @@ struct Picture final : cdi::Display::Sink {
     static constexpr int c_width = 384;
     uint8_t rgb[cdi::Display::c_maxLines][c_width][3];
     int runs = 0;
+    uint8_t unpacked[2][cdi::Display::c_maxLines][c_width];
+    uint32_t end[2] = {};
+
+    uint32_t behind(int plane) override { return end[plane]; }
 
     void lines(const cdi::Display& d, int first, int last) override {
         runs++;
         for (int y = first; y <= last; y++) {
+            for (int i = 0; i < 2; i++) {
+                if (d.plane[i].runs != 2 || !d.start[i][y]) continue;
+                if (d.start[i][y] != cdi::Display::c_behind) end[i] = d.start[i][y];
+                if (!cdi::Guest::ok(end[i])) continue;
+                end[i] = cdi::unpackRunsPlain(end[i], unpacked[i][y], c_width, 1, cdi::Guest::low + cdi::Guest::size);
+            }
             for (int x = 0; x < c_width; x++) {
                 int c[3];
                 const int bright = (d.backdrop & 8) ? 219 : 110;
@@ -99,11 +110,11 @@ struct Picture final : cdi::Display::Sink {
             }
         }
     }
-    static bool pixel(const cdi::Display& d, int i, int y, int x, uint32_t& v) {
+    bool pixel(const cdi::Display& d, int i, int y, int x, uint32_t& v) {
         const auto& p = d.plane[i];
         const uint32_t at = d.start[i][y];
         if (!at || p.coding == cdi::Display::Off || p.transparency == 0) return false;
-        uint32_t index = cdi::Guest::get8(at + x / p.repeat);
+        uint32_t index = p.runs == 2 ? unpacked[i][y][x] : cdi::Guest::get8(at + x / p.repeat);
         if (p.coding == cdi::Display::Clut7) index = (index & 127) | (i << 7);
         v = d.clut[index];
         const bool key = (((v ^ p.key) & ~p.mask) & 0xfcfcfc) == 0;
@@ -163,6 +174,7 @@ int main(int argc, char** argv) {
                 if (!picture) usleep(20000);
                 sink.runs = 0;
                 system.field(sink);
+                memset(cdi::Guest::written, 0, sizeof(cdi::Guest::written));  // as on the console
                 if (picture && --fields == 0) {
                     fprintf(stderr, "[%d runs of lines, %u system calls]\n", sink.runs, system.calls());
 #ifdef M68K_JIT

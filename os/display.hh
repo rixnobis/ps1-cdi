@@ -57,6 +57,8 @@ struct Display {
     // Gets every run of lines with the same settings, top to bottom.
     struct Sink {
         virtual void lines(const Display&, int first, int last) = 0;
+        // Where the run-length lines that it got last for a plane end.
+        virtual uint32_t behind(int plane) = 0;
     };
 
     Plane plane[2];
@@ -66,7 +68,10 @@ struct Display {
     bool frontB, mix, twoMattes, upperBanks;
     uint32_t version;  // goes up with every change of a color, key or mask
 
-    // Address of the pixels of each line.
+    // Address of the pixels of each line, or c_behind for a run-length line
+    // that starts where the one above it ends: only who unpacks that one can
+    // tell where this is. Zero is for no pixels.
+    static constexpr uint32_t c_behind = 1u << 31;
     uint32_t start[2][c_maxLines];
 
     // Runs the program for a field. Returns whether it asked for a video interrupt.
@@ -75,6 +80,7 @@ struct Display {
   private:
     void execute(int plane, uint32_t instruction);
     void flush();
+    int skipIdle(int line, int lines, int width);
     template <typename T>
     bool set(T& where, uint32_t value) {
         if (where == value) return false;
@@ -86,6 +92,8 @@ struct Display {
     Sink* m_sink;
     int m_first, m_line;
     uint32_t m_row[2], m_pixels[2];
+    // For each line, the address of its row in the LCT if that one does nothing.
+    uint32_t m_idle[2][c_maxLines];
     uint8_t m_bank[2];
     bool m_signal;
 };

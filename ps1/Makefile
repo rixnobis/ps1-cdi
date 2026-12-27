@@ -7,6 +7,7 @@ TYPE = ps-exe
 
 SRCS = \
 main.cpp \
+runlength.s \
 video.cpp \
 ../m68k/m68k.cpp \
 ../m68k/jit.cpp \
