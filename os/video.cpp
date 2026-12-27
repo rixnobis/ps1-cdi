@@ -26,9 +26,8 @@ SOFTWARE.
 
 // The video device: I$SetStt with SS_DC (display control) and SS_GC (graphics
 // cursor), and the pointing devices, SS_PT. What the functions do is in the
-// Green Book, chapter VII.2.3. It does not give their numbers. The ones
-// here are what TwBurn/cdi-debugcontrol's program passes when it runs. The
-// functions that no program has called yet are written, but have no number.
+// Green Book, chapter VII.2.3. It does not give their numbers; the ones
+// that TwBurn/cdi-debugcontrol's program passes agree with these.
 
 #include "os/system.hh"
 #include "os/text.hh"
@@ -37,35 +36,13 @@ namespace cdi {
 
 namespace {
 
+// Every group counts up from zero.
 enum {
-    DC_CrFCT = 0,
-    DC_WrFCT = 2,
-    DC_CrLCT = 6,
-    DC_WrLI = 10,
-    DC_FLnk = 12,
-    DC_Exec = 14,
-    DC_Intl = 15,
-    DC_NOP = 16,
-    DC_SetCmp = 19,
-
-    // Not seen yet: d2.w can't have these values.
-    DC_RdFCT = 0x10000,
-    DC_RdFI,
-    DC_WrFI,
-    DC_DlFCT,
-    DC_RdLCT,
-    DC_WrLCT,
-    DC_RdLI,
-    DC_DlLCT,
-    DC_LLnk,
-    DC_Relea,
-
-    GC_Hide = 2,
-
-    PT_Coord = 0,
-    PT_Pos = 3,
-    PT_Org = 4,
+    DC_CrFCT, DC_RdFCT, DC_WrFCT, DC_RdFI, DC_WrFI, DC_DlFCT, DC_CrLCT, DC_RdLCT, DC_WrLCT, DC_RdLI,
+    DC_WrLI, DC_DlLCT, DC_FLnk, DC_LLnk, DC_Exec, DC_Intl, DC_NOP, DC_SSig, DC_Relea, DC_SetCmp,
 };
+enum { GC_Pos, GC_Show, GC_Hide, GC_Ptn, GC_Col, GC_Blnk, GC_Org };
+enum { PT_Coord, PT_SSig, PT_Relea, PT_Pos, PT_Org };
 
 constexpr uint32_t c_nop = 0x10000000, c_link = 0x20000000;
 
