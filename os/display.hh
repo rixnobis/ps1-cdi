@@ -119,6 +119,9 @@ struct Display {
 #ifdef STATS
     // Rows that had to be done one by one, and the commands that made them so, by code.
     mutable uint32_t slow, codes[256];
+    // Rows of a line table in all, the ones that were read again, as somebody wrote to them or within 64 bytes, and the
+    // ones of those that came out as in the last field.
+    mutable uint32_t rowCount, readCount, sameCount;
 #endif
     // Runs the program for a field. Returns whether it asked for a video interrupt.
     bool run(int lines, int width, Sink&);
@@ -144,11 +147,12 @@ struct Display {
     Sink* m_sink;
     int m_first, m_line;
     uint32_t m_row[2], m_pixels[2];
+    uint32_t m_after[2];                    // the row behind the last one of walkPlain()
     uint32_t m_rows[2][c_maxLines];         // the address of the LCT row of each line
     uint32_t m_field[2], m_fieldCount[2];  // the tables of the last field
     int m_lines = 0;
-    // For each line, the address of its row in the LCT if that one does nothing, and one more than that if it
-    // only has the address of the pixels.
+    // For each line, the address of its row in the LCT if that one does nothing. Bit 0 says that it has the
+    // address of the pixels, and bit 1 that it has a link, and no more than that.
     uint32_t m_idle[2][c_maxLines];
     uint8_t m_bank[2];
     // The last command for each of the registers, by the lower five bits of its code: programs set many of

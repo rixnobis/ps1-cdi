@@ -218,6 +218,17 @@ start:  moveq   #3,%d0                  | read and write
         moveq   #FIGURES - 1,%d0
 11:     move.l  (front,%a6),(%a0)+
         dbra    %d0,11b
+        .ifdef  LINKS                   | every row has a link, to the next one
+        moveq   #0,%d7
+13:     move.w  (lct,%a6),%d3
+        move.w  %d7,%d4
+        move.w  (lct,%a6),%d5
+        addq.w  #LINKS,%d7
+        move.w  %d7,%d6
+        dc      13                      | DC_LLnk
+        cmp.w   #474,%d7
+        blt     13b
+        .endif
         .ifdef  EVERY                   | and every line sets what is set already
         lea     (lines,%a6),%a0
         move.w  #240 - 1,%d1

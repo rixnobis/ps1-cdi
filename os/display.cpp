@@ -128,7 +128,7 @@ inline __attribute__((always_inline)) bool Display::nothingNew(int path, uint32_
 }
 
 // Goes on in one of the two tables as long as its rows do nothing, or only have the address of
-// a line, or what is set already. That's most of them, so this keeps everything in registers. Returns the first line
+// a line, a link, or what is set already. That's most of them, so this keeps everything in registers. Returns the first line
 // with something else, and leaves m_row and m_pixels as they were.
 PICTURE_CODE int Display::walkPlain(int path, int line, int lines, int width) {
     const Plane& p = plane[path];
@@ -138,15 +138,23 @@ PICTURE_CODE int Display::walkPlain(int path, int line, int lines, int width) {
     const bool behind = p.runs == 2;
     if (at == c_behind && !behind) return line;
     const uint32_t step = p.repeat == 1 ? width : width / p.repeat;
-    if (row && (!Guest::ok(row) || !Guest::ok(row + (lines - line) * 32 - 1))) return line;
+    const auto fits = [](uint32_t row, int lines) { return Guest::ok(row) && Guest::ok(row + lines * 32 - 1); };
+    if (row && !fits(row, lines - line)) return line;
     uint32_t clean = 0;  // nobody wrote to the rows below this address
     for (; start < end; start++) {
         if (row) {
             const uint32_t known = *idle;
-            if ((known & ~1) == row && row >= clean && !Guest::block(row - 2) && !Guest::block(row + 31)) {
+            uint32_t next = row + 32;
+            if ((known & ~3) == row && row >= clean && !Guest::block(row - 2) && !Guest::block(row + 31)) {
                 clean = ((row + 31) | (Guest::c_blockSize - 1)) - 30;
             }
-            if ((known & ~1) != row || row >= clean) {
+#ifdef STATS
+            rowCount++;
+            const bool again = (known & ~3) != row || row >= clean;
+            const uint32_t lastStart = *start, lastNext = rows[1];
+            readCount += again;
+#endif
+            if ((known & ~3) != row || row >= clean) {
                 // Whole words, as they are in memory.
                 constexpr uint32_t c_nop = 0x1000;
                 const Native* const cell = reinterpret_cast<const Native*>(Guest::host(row));
@@ -160,28 +168,44 @@ PICTURE_CODE int Display::walkPlain(int path, int line, int lines, int width) {
                     *idle = row | 1;
                 } else {
                     uint32_t to = at;
-                    bool only = true, nothing = true;
+                    bool only = true;
+                    uint32_t has = 0;
                     const Native* c = cell;
                     for (const Native* const last = cell + 8; c < last; c++) {
                         const uint32_t v = *c;
                         if ((v & 0xffff) == c_nop) continue;
                         if ((v & 0xff00) == 0x4000) {
                             to = (v & 0xff) << 16 | v >> 16;
-                            nothing = false;
+                            has |= 1;
+                            continue;
+                        }
+                        if ((v & 0xff00) == 0x2000) {
+                            next = ((v & 0xff) << 16 | v >> 16) & ~3;
+                            has |= 2;
                             continue;
                         }
                         if (!nothingNew(path, v << 16 | v >> 16)) break;
                         only = false;
                     }
                     if (c < cell + 8) break;
+                    if ((has & 2) && next && !fits(next, end - start - 1)) break;
                     at = to;
-                    *idle = !only ? 0 : nothing ? row : row | 1;
+                    *idle = only ? row | has : 0;
                 }
-            } else if (known & 1) {
-                at = *start;  // from the last field
+            } else {
+                // From the last field, as it was the same row.
+                if (known & 1) at = *start;
+                if ((known & 2) && start + 1 < end) {
+                    next = rows[1];
+                    if (next && !fits(next, end - start - 1)) break;
+                }
             }
+#ifdef STATS
+            sameCount += again && lastStart == at && (start + 1 == end || lastNext == next);
+#endif
+            if (next != row + 32) clean = 0;
             *rows = row;
-            row += 32;
+            row = next;
         } else {
             *idle = *rows = 0;
         }
@@ -190,6 +214,7 @@ PICTURE_CODE int Display::walkPlain(int path, int line, int lines, int width) {
         *start = at;
         if (at) at = behind ? c_behind : at + step;
     }
+    m_after[path] = row;
     return start - this->start[path];
 }
 
@@ -199,9 +224,10 @@ int Display::skipPlain(int line, int lines, int width) {
     if (end == line) return line;
     // One line back, and from there on as the walk does.
     for (int i = 0; i < 2; i++) {
-        const uint32_t row = m_rows[i][end - 1], at = start[i][end - 1];
+        const uint32_t at = start[i][end - 1];
         const Plane& p = plane[i];
-        m_row[i] = row ? row + 32 : 0;
+        // The first one may have gone further than the second.
+        m_row[i] = i == 0 && end < a ? m_rows[i][end] : m_after[i];
         m_pixels[i] = !at ? 0 : p.runs == 2 ? c_behind : at + (p.repeat == 1 ? width : width / p.repeat);
     }
     for (int y = line; y < end; y++) matteSet[y] = m_set;
@@ -319,6 +345,12 @@ PICTURE_CODE bool Display::run(int lines, int width, Sink& sink) {
 #endif
     {
         return m_signaled;
+    }
+    if (lines != m_lines) {
+        // Some of them may be about rows that weren't followed to the end.
+        for (auto& path : m_idle) {
+            for (auto& idle : path) idle = 0;
+        }
     }
     m_lines = lines;
     for (int i = 0; i < 2; i++) {

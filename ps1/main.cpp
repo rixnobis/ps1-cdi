@@ -277,7 +277,8 @@ void speed() {
     ramsyscall_printf("\n");
     {
         auto& d = s_system.display();
-        ramsyscall_printf("  tables: %u lines by hand:", d.slow);
+        ramsyscall_printf("  tables: %u rows, %u read again, %u of them the same, %u lines by hand:", d.rowCount, d.readCount, d.sameCount, d.slow);
+        d.rowCount = d.readCount = d.sameCount = 0;
         for (int n = 0; n < 6; n++) {
             unsigned best = 0;
             for (unsigned i = 1; i < 256; i++) {
