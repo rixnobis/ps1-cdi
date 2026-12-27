@@ -58,6 +58,7 @@ struct Pc final : cdi::Platform {
         fprintf(stderr, "[%s]\n", line);
     }
     uint32_t ticks() override {
+        if (m_counted) return m_fields * 5 / 3;
         timespec t;
         clock_gettime(CLOCK_MONOTONIC, &t);
         if (!m_start) m_start = t.tv_sec;
@@ -77,6 +78,8 @@ struct Pc final : cdi::Platform {
     }
     // By the clock, or by the count of fields if nobody watches.
     void field(bool clock) {
+        m_counted = !clock;
+        m_fields++;
         const uint32_t now = ticks(), passed = now - m_asked;
         m_asked = now;
         m_quarters += (clock ? passed * 3 : 5) * (m_slow ? 1 : 2);
@@ -128,7 +131,8 @@ struct Pc final : cdi::Platform {
     uint32_t m_sector = 0;
     bool m_slow = false, m_failed = false;
     int m_quarters = 0;
-    uint32_t m_asked = 0;
+    uint32_t m_asked = 0, m_fields = 0;
+    bool m_counted = false;
 
     time_t m_start = 0;
     uint32_t m_buttons = 0;

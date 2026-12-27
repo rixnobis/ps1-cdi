@@ -23,6 +23,7 @@ video.cpp \
 ../os/files.cpp \
 ../os/memory.cpp \
 ../os/play.cpp \
+../os/sound.cpp \
 ../os/system.cpp \
 ../os/video.cpp \
 

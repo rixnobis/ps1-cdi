@@ -56,7 +56,7 @@ void System::resetPaths() {
     // devices. The format is in appendix VII.2.6 of the Green Book, where only
     // /nvr has a fixed name.
     const char* const csd[] = {
-        "0:cdrtos:RV=\"1.1\":\r3:/vid:LI=\"", m_lines == 280 ? "625" : "525", "\":TV:\r4:/nvr:SZ#8:\r",
+        "0:cdrtos:RV=\"1.1\":\r1:/cd:\r2:/ap:AD#0:\r3:/vid:LI=\"", m_lines == 280 ? "625" : "525", "\":TV:\r4:/nvr:SZ#8:\r",
         "5:/ptr1:CL=\"c\":\r5:/ptr2:CL=\"c\":\r",
     };
     File& f = m_files[0];
@@ -172,6 +172,8 @@ uint16_t System::open(bool create) {
         fresh.kind = Kind::Terminal;
     } else if (same("/vid", name)) {
         fresh.kind = Kind::Video;
+    } else if (same("/ap", name)) {
+        fresh.kind = Kind::Audio;
     } else if (same("/ptr1", name) || same("/ptr2", name)) {
         fresh.kind = Kind::Pointer;
         fresh.file = name[4] - '1';
@@ -257,8 +259,8 @@ uint16_t System::write(bool line) {
         }
     }
     if (p.kind == Kind::Disc) return error::BadMode;
-    if (p.kind == Kind::Video || p.kind == Kind::Pointer) {
-        stop("text on the video device is not there yet");
+    if (p.kind == Kind::Video || p.kind == Kind::Pointer || p.kind == Kind::Audio) {
+        stop("text on this device is not there yet");
         return 0;
     }
     if (p.kind == Kind::Terminal) {
@@ -301,6 +303,7 @@ uint16_t System::getStat() {
                                : disc                     ? "cd"
                                : p.kind == Kind::Terminal ? "term"
                                : p.kind == Kind::Video    ? "vid"
+                               : p.kind == Kind::Audio    ? "ap"
                                : p.file                   ? "ptr2"
                                                           : "ptr1";
             for (int i = 0; i < 32; i++) Guest::put8(to + i, *name ? *name++ : 0);
@@ -331,6 +334,9 @@ uint16_t System::getStat() {
         case stat::PT:
             if (p.kind == Kind::Pointer) return pointer(p, false);
             break;
+        case stat::SM:
+            if (p.kind == Kind::Audio) return getSound();
+            break;
     }
     return error::UnknownService;
 }
@@ -356,6 +362,10 @@ uint16_t System::setStat() {
         case stat::DC:
             if (p.kind == Kind::Video) return displayControl();
             break;
+        case stat::SM:
+        case stat::SD:
+            if (p.kind == Kind::Audio) return setSound((m_cpu.d[1] & 0xffff) == stat::SD);
+            break;
         case stat::GC:
             if (p.kind == Kind::Video) return cursorControl();
             break;
@@ -363,17 +373,22 @@ uint16_t System::setStat() {
             if (p.kind == Kind::Pointer) return pointer(p, true);
             break;
     }
+    if (p.kind == Kind::Audio) {
+        describe(call::SetStt);
+        stop("the audio device can't do this yet");
+        return 0;
+    }
     if (p.kind == Kind::Disc) {
         switch (m_cpu.d[1] & 0xffff) {
             case stat::Play:
                 return startPlay(p);
             case stat::Abort:
                 if (m_play.path) endPlay(error::Aborted);
-                m_platform.silence();
+                if (!mapHeard()) m_platform.silence();
                 return 0;
             case stat::Pause:
                 m_play.paused = true;
-                m_platform.silence();
+                if (!mapHeard()) m_platform.silence();
                 return 0;
             case stat::Cont:
                 m_play.paused = false;

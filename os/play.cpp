@@ -130,7 +130,7 @@ bool System::store(const uint8_t* s, uint32_t channel, uint32_t submode) {
     const bool audio = submode & c_audio;
     if (audio) {
         channel &= 15;
-        if (Guest::get16(at + PCB_AChan) >> channel & 1) {
+        if (!mapHeard() && Guest::get16(at + PCB_AChan) >> channel & 1) {
             m_platform.sound(s + c_data, s[c_subheader + 3]);
             return true;
         }

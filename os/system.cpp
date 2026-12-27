@@ -67,6 +67,7 @@ void System::reset() {
     resetMemory();
     resetPaths();
     resetVideo();
+    resetSound();
 }
 
 // Makes a process of the module at m_module.
@@ -227,6 +228,7 @@ System::Status System::run(int32_t instructions) {
     if (m_exited) return Status::Exited;
     if (m_stopped) return Status::Stopped;
     play();
+    playMap();
     if (m_wait == Wait::Until) {
         const int32_t left = m_forever ? 0 : m_until - m_platform.ticks();
         if (!signaled() && (m_forever || left > 0)) return Status::Waiting;
@@ -440,7 +442,7 @@ uint16_t System::sleep() {
         m_awake = false;
         return 0;
     }
-    if (m_forever && !m_play.path && !m_lineSignal && !m_pointers[0].signal && !m_pointers[1].signal) {
+    if (m_forever && !m_play.path && !m_output.map && !m_lineSignal && !m_pointers[0].signal && !m_pointers[1].signal) {
         stop("F$Sleep with no end, and nothing can wake the program up");
         return 0;
     }

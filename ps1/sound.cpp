@@ -39,7 +39,7 @@ namespace {
 
 constexpr uint32_t c_ring = 0x1100;  // where the rings start in sound memory
 constexpr uint32_t c_blockSize = 16;
-constexpr unsigned c_together = 32;  // blocks of silence
+constexpr unsigned c_together = 16;  // blocks of silence
 
 // The chip plays 44100 samples a second, and a scanline is 2.80322 of them.
 constexpr uint32_t blocksPerLine(uint32_t rate) { return uint32_t(2.80322 * rate / 44100 / 28 * (1 << 20)); }
@@ -49,8 +49,6 @@ constexpr uint32_t c_fullRate = 37800 * 4096 / 441, c_halfRate = 18900 * 4096 / 
 
 // The reverb unit's memory, at the end of the sound memory. Every part of it is a short delay.
 constexpr uint32_t c_work = 0x7f000;
-
-alignas(4) const uint32_t c_silence[c_together][4] = {};
 
 }  // namespace
 
@@ -83,24 +81,31 @@ void Sound::write(unsigned voice, unsigned at, unsigned count, const uint32_t* b
     while (count) {
         const unsigned n = count < c_blocks - at ? count : c_blocks - at;
         psyqo::SPU::dmaWrite(c_ring + (voice * c_blocks + at) * c_blockSize, blocks, n * c_blockSize);
+        if (at == 0 && voice == 0 && m_playing) {
+            // Writing to the first block looks like reading it. The voices are far from there
+            // at such a time, so nothing is lost.
+            SPU_CTRL &= ~0x40;
+            SPU_CTRL |= 0x40;
+        }
         blocks += n * 4;
         count -= n;
         at = 0;
     }
 }
 
-// Silence from where there is something up to there.
+// Silence from where there is something up to there, and a bit further. A write of one
+// block takes 50 milliseconds, as psyqo waits for a flag that is gone already then. So all of them
+// have at least four, and everything here counts in fours.
 void Sound::quiet(unsigned until) {
-    // The first block of a ring has to say that it is that, and the last too.
-    alignas(4) static uint32_t s_edge[4];
+    alignas(4) static uint32_t s_silence[c_together][4];
     while ((int)(until - m_silent) > 0) {
         const unsigned at = m_silent % c_blocks;
-        const bool edge = at == 0 || at == c_blocks - 1;
-        unsigned n = edge ? 1 : c_blocks - 1 - at;
-        if (n > until - m_silent) n = until - m_silent;
-        if (n > c_together) n = c_together;
-        if (edge) s_edge[0] = at ? 0x0300 : 0x0400;
-        for (unsigned v = 0; v < m_channels * m_parts; v++) write(v, at, n, edge ? s_edge : c_silence[0]);
+        const unsigned n = c_together < c_blocks - at ? c_together : c_blocks - at;
+        // The first block of a ring has to say that it is that, and the last too.
+        s_silence[0][0] = at ? 0 : 0x0400;
+        if (at + n == c_blocks) s_silence[n - 1][0] = 0x0300;
+        for (unsigned v = 0; v < m_channels * m_parts; v++) write(v, at, n, s_silence[0]);
+        s_silence[n - 1][0] = 0;
         m_silent += n;
     }
 }
@@ -137,7 +142,7 @@ void Sound::start(uint8_t coding) {
     m_channels = coding & 1 ? 2 : 1;
     m_parts = coding & 0x10 ? 3 : 1;
     const bool half = coding & 4;
-    m_lead = half ? 32 : 64;
+    m_lead = half ? 40 : 80;
     m_step = half ? blocksPerLine(18900) : blocksPerLine(37800);
     m_played = m_silent = m_fraction = 0;
     quiet(m_lead + c_quiet);
@@ -253,7 +258,7 @@ void Sound::sector(const uint8_t* groups, uint8_t coding) {
     if (!m_playing || ((coding ^ m_coding) & 0x7f)) start(coding);
     clock();
     if ((int)(m_written - m_played) < 2) {
-        m_written = m_played + m_lead;
+        m_written = (m_played + m_lead + 3) & ~3;
         quiet(m_written);
         stats.gaps++;
     }
@@ -280,9 +285,5 @@ void Sound::sector(const uint8_t* groups, uint8_t coding) {
     m_written += count;
     if ((int)(m_written - m_silent) > 0) m_silent = m_written;
     quiet(m_played + c_quiet);
-    // Writing to the first block looks like reading it. The rounds of the ring are
-    // much longer than this, so nothing is lost.
-    SPU_CTRL &= ~0x40;
-    SPU_CTRL |= 0x40;
     stats.lines += uint16_t(COUNTERS[1].value - began);
 }

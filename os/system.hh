@@ -114,7 +114,7 @@ class System {
         bool used;
         uint32_t at, size, room;  // the contents, in guest memory
     };
-    enum class Kind : uint8_t { Closed, Terminal, File, Video, Pointer, Disc };
+    enum class Kind : uint8_t { Closed, Terminal, File, Video, Pointer, Disc, Audio };
     struct Path {
         Kind kind;
         uint8_t mode;
@@ -131,6 +131,18 @@ class System {
         Path* path;  // null when there is none
         uint32_t control, sector;
         bool paused;
+    };
+    // Of sound, see sound.cpp.
+    struct Map {
+        uint32_t at;  // 0 when free
+        uint16_t sectors, first, last, loops;
+        uint8_t level, coding;
+    };
+    struct Output {
+        Map* map;  // null when none plays
+        uint32_t status, sector, loops, now;
+        uint32_t next;  // when the sector after this one is due, in 7500ths of a second
+        uint8_t coding;
     };
     struct Table {
         uint32_t at;  // 0 when free
@@ -197,6 +209,18 @@ class System {
     bool store(const uint8_t* s, uint32_t channel, uint32_t submode);
     void endPlay(Error, uint32_t submode = 0);
 
+    // sound.cpp
+    void resetSound();
+    Map* map(uint32_t id);
+    Error createMap();
+    Error outputMap();
+    Error mixMaps(bool stereo);
+    void playMap();
+    void endOutput();
+    bool mapHeard() const;
+    Error setSound(bool data);
+    Error getSound();
+
     // video.cpp
     void resetVideo();
     Table* table(uint32_t id, bool lines);
@@ -233,7 +257,7 @@ class System {
     bool m_trace = false, m_stopped = false, m_exited = false, m_event = false;
     int m_lines = 240;
 
-    static constexpr unsigned c_blocks = 128, c_files = 16, c_paths = 32, c_tables = 32, c_pointers = 2;
+    static constexpr unsigned c_blocks = 128, c_files = 16, c_paths = 32, c_tables = 32, c_pointers = 2, c_maps = 32;
     static constexpr uint32_t c_lineEvent = 0x10001;
     Block m_blocks[c_blocks];
     unsigned m_blockCount = 0;
@@ -241,6 +265,8 @@ class System {
     Path m_paths[c_paths];
     Table m_tables[c_tables];
     Pointer m_pointers[c_pointers];
+    Map m_maps[c_maps];
+    Output m_output = {};
     Display m_display;
 
     Mount m_mount = Mount::None;

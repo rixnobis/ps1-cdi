@@ -21,7 +21,7 @@ It is early. What works today, checked on a SCPH-1001 if not said otherwise:
 - reading in real time (`SS_Play`): sectors at the speed of a player, 75 in a second, into the program's buffers by kind and
   channel, with a signal for each full one, for triggers and for the end. `tests/play.s` checks 45 things about it. On the
   console this ran with the track in memory, from the drive only in PCSX-Redux;
-- the ADPCM sound that a program plays that way, at 37800 and 18900 Hz, with 4 and 8 bits, stereo and mono (`tests/song.s`). The
+- the ADPCM sound that a program plays that way or out of its memory (sound maps, `SS_SM` and `SS_SD`), at 37800 and 18900 Hz, with 4 and 8 bits, stereo and mono (`tests/song.s`). The
   sound chip's voices take the same kind of data in another order, so nothing is decoded;
 - signals, and a routine of the program that takes them;
 - memory, time, sleep, the terminal (text on the screen and on the debug output), and files in `/nvr`, which are kept
@@ -70,7 +70,7 @@ from what the decoder on a PC makes of them, after the best short filter for the
 notes, most at 18900 Hz: 1 dB at 2 to 4 kHz, 4 dB up to 7 kHz.
 
 Not there yet: RGB pictures, the drawing calls
-(`SS_DM`, `SS_DR`), the graphics cursor, sound from the program's memory and CD audio, the error maps of `SS_Play`, trap handler modules, and the timing of
+(`SS_DM`, `SS_DR`), the graphics cursor, the attenuation of sound, CD audio, the error maps of `SS_Play`, trap handler modules, and the timing of
 the player's CPU. No commercial title runs, and none may ever.
 
 ## Building
@@ -113,7 +113,8 @@ ps1-cdi/host/out/run -v ps1-cdi/tests/hello.mod
 - `os/`: modules, memory, paths and system calls.
 - `ps1/`: the PlayStation program.
 - `tests/`: program modules with their sources: `hello`, `fox`, `aurora`, `iris`, `scenes`, and `files`, which checks 29 things about reading from a disc
-  that `files.py` makes for it, and `play` with `play.py`, for reading in real time. `song`, with a disc by `song.py`, plays music that is made there too. And `runlength`, which checks and measures the run-length code on the console.
+  that `files.py` makes for it, and `play` with `play.py`, for reading in real time. `song`, with a disc by `song.py`, plays music that is made there too, and
+  `maps` with `maps.py` does the same with sound effects from its memory, and checks their times. And `runlength`, which checks and measures the run-length code on the console.
 - `host/`: the PC program, and `vectors`, which runs the user-mode half of
   [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000): 158659 instructions, and all of them end with the
   right registers, memory and flags. `jit` does the same with the translator, on a small interpreter for the console's

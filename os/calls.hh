@@ -83,6 +83,8 @@ enum : uint16_t {
     Abort = 0x31,
     Pause = 0x33,
     Cont = 0x37,
+    SM = 0x3b,  // sound maps
+    SD = 0x3c,  // what is in them
     GC = 0x52,  // graphics cursor
     DC = 0x56,  // display control
     PT = 0x59,  // pointing device
@@ -104,6 +106,11 @@ enum : uint16_t {
     ReadError = 244,
     WrongType = 249,
     DeviceBusy = 250,
+    // Of the file managers for video and sound.
+    BadParameter = 0x0600,
+    IdFull = 0x0601,
+    UnknownId = 0x0604,
+    NoPlay = 0x0609,
     Aborted = 0x060a,
     BadPathName = 215,
     PathNotFound = 216,

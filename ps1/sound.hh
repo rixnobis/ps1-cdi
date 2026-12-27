@@ -70,7 +70,7 @@ class Sound {
 
     bool m_playing = false;
     uint8_t m_coding = 0;
-    // How far ahead of the voices the first sector goes: 47 milliseconds. A sector comes up to
+    // How far ahead of the voices the first sector goes: 59 milliseconds. A sector comes up to
     // a field late, and the program or the picture may take longer than one.
     unsigned m_lead = 0;
     bool m_filter = false;
