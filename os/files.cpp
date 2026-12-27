@@ -369,9 +369,11 @@ uint16_t System::setStat() {
                 return startPlay(p);
             case stat::Abort:
                 if (m_play.path) endPlay(error::Aborted);
+                m_platform.silence();
                 return 0;
             case stat::Pause:
                 m_play.paused = true;
+                m_platform.silence();
                 return 0;
             case stat::Cont:
                 m_play.paused = false;

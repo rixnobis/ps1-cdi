@@ -28,6 +28,7 @@ SOFTWARE.
 // or the program on a disc image, of whole sectors: run [options] <image>
 //   -v          print every system call
 //   -p <n> <f>  after n fields, write the picture to f (PPM) and end
+//   -s <file>   write the sound of the disc to it, 16-bit stereo at 37800 Hz
 //   -b <n>      hold these buttons of the first controller, and move it right
 
 #include <stdio.h>
@@ -93,6 +94,36 @@ struct Pc final : cdi::Platform {
         m_quarters -= 4;
     }
     bool driveFailed() override { return !m_disc || m_failed; }
+    // Decodes it, for the ears and to compare. No clock here: gaps are not in the file.
+    void sound(const uint8_t* groups, uint8_t coding) override {
+        if (!m_sound) return;
+        static const int c_filters[4][2] = {{0, 0}, {60, 0}, {115, -52}, {98, -55}};
+        const bool stereo = coding & 1, half = coding & 4, eight = coding & 0x10;
+        for (int g = 0; g < 18; g++, groups += 128) {
+            int16_t out[2][28 * 8];
+            const int units = eight ? 4 : 8;
+            for (int u = 0; u < units; u++) {
+                const int c = stereo ? u & 1 : 0, at = stereo ? u / 2 : u;
+                const int shift = groups[4 + u] & 15;
+                const int* k = c_filters[groups[4 + u] >> 4 & 3];
+                int* h = m_history[c];
+                for (int i = 0; i < 28; i++) {
+                    const uint8_t b = groups[16 + i * 4 + (eight ? u : u / 2)];
+                    const int v = eight ? (int8_t)b * 256 : (int16_t)((u & 1 ? b >> 4 : b & 15) << 12);
+                    int s = (v >> shift) + ((h[0] * k[0] + h[1] * k[1] + 32) >> 6);
+                    s = s < -32768 ? -32768 : s > 32767 ? 32767 : s;
+                    h[1] = h[0];
+                    out[c][at * 28 + i] = h[0] = s;
+                }
+            }
+            for (int i = 0; i < 28 * units / (stereo ? 2 : 1); i++) {
+                const int16_t s[2] = {out[0][i], out[stereo][i]};
+                for (int n = 0; n <= half; n++) fwrite(s, 4, 1, m_sound);
+            }
+        }
+    }
+    FILE* m_sound = nullptr;
+    int m_history[2][2] = {};
     FILE* m_disc = nullptr;
     uint32_t m_sector = 0;
     bool m_slow = false, m_failed = false;
@@ -249,12 +280,13 @@ int main(int argc, char** argv) {
     for (; arg < argc && argv[arg][0] == '-'; arg++) {
         if (argv[arg][1] == 'v') verbose = true;
         if (argv[arg][1] == 'b' && arg + 1 < argc) pc.m_buttons = atoi(argv[++arg]);
+        if (argv[arg][1] == 's' && arg + 1 < argc) pc.m_sound = fopen(argv[++arg], "wb");
         if (argv[arg][1] == 'p' && arg + 2 < argc) {
             fields = atoi(argv[++arg]);
             picture = argv[++arg];
         }
     }
-    if (arg >= argc) return fprintf(stderr, "usage: run [-v] [-b <buttons>] [-p <fields> <file>] <module> [parameters]\n"), 2;
+    if (arg >= argc) return fprintf(stderr, "usage: run [-v] [-s <file>] [-b <buttons>] [-p <fields> <file>] <module> [parameters]\n"), 2;
     FILE* f = fopen(argv[arg], "rb");
     if (!f) return perror(argv[arg]), 2;
     static uint8_t module[1 << 20];

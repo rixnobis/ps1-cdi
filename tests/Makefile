@@ -19,5 +19,5 @@ fox.mod: fox.rl7
 fox.rl7: fox.py
 	python3 fox.py .
 
-all: hello.mod fox.mod files.mod play.mod foxdisc.mod aurora.mod scenes.mod iris.mod
+all: hello.mod fox.mod files.mod play.mod song.mod foxdisc.mod aurora.mod scenes.mod iris.mod
 .PHONY: all

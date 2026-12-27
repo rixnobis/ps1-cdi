@@ -61,6 +61,11 @@ struct Platform {
     virtual const uint8_t* sector() { return nullptr; }
     virtual void next() {}
     virtual bool driveFailed() { return true; }
+
+    // A sector of sound to be heard after the ones before: 18 groups of 128 bytes, and
+    // the byte of its subheader that says what kind. silence() ends it at once.
+    virtual void sound(const uint8_t*, uint8_t coding) {}
+    virtual void silence() {}
 };
 
 class System {

@@ -37,15 +37,15 @@ files = [('PLAY', open(os.path.join(here, 'play.mod'), 'rb').read()), ('MOVIE.RT
 
 
 # The directory has to have the file number too.
-def finish(track):
+def finish(track, name=b'MOVIE.RTF'):
     for i, s in enumerate(track):
-        at = s.find(b'MOVIE.RTF') - 8
+        at = s.find(name) - 8
         if s[8] == 44 and at > 0:
             out = bytearray(s[8:8 + 2048])
             out[at - 33 + out[at - 33] - 2] = 1
             track[i] = mkdisc.sector(bytes(out), s[2])
             return track
-    sys.exit('no directory with MOVIE.RTF in it')
+    sys.exit('no directory with that file in it')
 
 
 if __name__ == '__main__':

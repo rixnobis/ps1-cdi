@@ -45,6 +45,7 @@ SOFTWARE.
 #include "psyqo/gpu.hh"
 #include "psyqo/hardware/cpu.hh"
 #include "psyqo/scene.hh"
+#include "sound.hh"
 #include "video.hh"
 
 #ifdef TRACK
@@ -77,6 +78,7 @@ class App final : public psyqo::Application {
 
 App g_app;
 Drive s_drive(g_app.m_cdrom);
+Sound s_sound;
 
 // Scanlines since the start. Counter 1 counts them and wraps after four
 // seconds, so this has to be called more often than that.
@@ -173,6 +175,8 @@ struct Console final : cdi::Platform {
     void next() override { s_drive.next(); }
     bool driveFailed() override { return s_drive.failed(); }
 #endif
+    void sound(const uint8_t* groups, uint8_t coding) override { s_sound.sector(groups, coding); }
+    void silence() override { s_sound.stop(); }
     bool m_quiet = true;
 } s_console;
 
@@ -262,6 +266,7 @@ void MainScene::frame() {
 #if defined(DISC) && !defined(TRACK)
     s_drive.field();
 #endif
+    s_sound.field();
     if (!m_done) {
         const uint32_t start = s_fieldStart = scanlines();
         s_translated = s_refused = false;
@@ -325,6 +330,10 @@ void MainScene::frame() {
                               now - s_start, s_busy, count - s_before, s_rows, s_renderer.stats.runs);
             ramsyscall_printf("  %u lines for the picture, %u of them to unpack it; %u in the longest field, %u too long\n",
                               s_drawing, s_unpacking, s_most, s_late);
+            if (const auto& t = s_sound.stats; t.sectors) {
+                ramsyscall_printf("  sound: %u sectors, %u with emphasis, %u starts, %u gaps, %u dropped, %u clock corrections, %u lines for it\n",
+                                  t.sectors, t.emphasis, t.starts, t.gaps, t.dropped, t.corrections, t.lines);
+            }
             s_frames = s_rows = s_busy = s_drawing = s_unpacking = s_most = s_late = 0;
             s_start = now;
             s_before = count;

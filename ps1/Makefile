@@ -13,6 +13,7 @@ main.cpp \
 drive.cpp \
 dyuv.S \
 runlength.s \
+sound.cpp \
 video.cpp \
 ../m68k/m68k.cpp \
 ../m68k/jit.cpp \
