@@ -121,7 +121,8 @@ void System::tickGlobals() {
     Guest::put32(m_globals + D_Ticks, now);
     Guest::put16(m_globals + D_Tick, 100 - now % 100);
     if (!newSecond) return;
-    const uint32_t second = now / 100 % 86400, day = c_firstDay + now / 8640000, date = gregorian(day);
+    uint32_t inDay;
+    const uint32_t day = today(inDay), second = inDay / 100, date = gregorian(day);
     Guest::put32(m_globals + D_Second, 86400 - second);
     Guest::put32(m_globals + D_Julian, day);
     Guest::put16(m_globals + D_Year, date >> 16);

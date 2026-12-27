@@ -69,6 +69,7 @@ uint16_t System::startPlay(Path& p) {
     m_play.sector = m_play.first = p.start + n + p.foreign;
     m_play.began = m_platform.ticks();
     p.foreign = 0;
+    record(c_event + 1, m_play.sector, Guest::get32(block + PCB_Chan), Guest::get16(block + PCB_AChan));
     if (m_trace) {
         Line<160> line;
         line.text("  sector ").hex(m_play.sector).text(", signal ").dec(Guest::get16(block + PCB_Sig)).text(", records ").dec(Guest::get32(block + PCB_Rec));
@@ -182,6 +183,7 @@ bool System::store(const uint8_t* s, uint32_t channel, uint32_t submode) {
 void System::endPlay(uint16_t e, uint32_t submode, const char* why) {
     const uint32_t at = m_play.control;
     m_play.path = nullptr;
+    record(c_event + 2, m_play.sector, e);
     Guest::put16(at + PCB_Stat, submode | c_finished | (e ? c_failed : 0));
     send(Guest::get16(at + PCB_Sig), m_play.owner);
     if (e) Guest::put16(at + PCB_Sig, e);

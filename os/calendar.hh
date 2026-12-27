@@ -32,8 +32,9 @@ SOFTWARE.
 
 namespace cdi {
 
-// The clock starts at midnight of January 1st, 1995, a Sunday.
-constexpr uint32_t c_firstDay = 2449718;
+// A PlayStation has no clock, so this one always starts at noon of October 10th, 1995. That is a Tuesday
+// on which nobody has anything to celebrate, as some programs do.
+constexpr uint32_t c_firstDay = 2450000, c_firstTime = 12 * 360000, c_ticksInDay = 8640000;
 
 uint32_t julian(uint32_t year, uint32_t month, uint32_t day);
 // The year in the upper half, then the month and the day.

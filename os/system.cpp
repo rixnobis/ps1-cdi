@@ -24,6 +24,7 @@ SOFTWARE.
 
 */
 
+#include "os/calendar.hh"
 #include "os/system.hh"
 
 #include "m68k/jit.hh"
@@ -57,6 +58,8 @@ uint16_t System::begin(uint32_t module, const char* parameters) {
 
 void System::reset() {
     m_cpu = {};
+    m_firstDay = c_firstDay;
+    m_firstTime = c_firstTime;
     m_lowReads = m_mathNotes = m_calls = m_instructions = m_exitCode = 0;
     m_self = {};
     m_self.id = 2;
@@ -93,6 +96,7 @@ void System::reset() {
 
 void System::stop(const char* what) {
     m_stopped = true;
+    blackBox(what);
     Line<160> line;
     line.text("Stopped: ").text(what);
     note(line.c_str());
@@ -381,6 +385,7 @@ System::Status System::step(int32_t& instructions) {
         m_cpu.pc += 2;
         m_calls++;
         if (m_trace) traceCall(code);
+        record(code, m_cpu.d[0], m_cpu.d[1], m_cpu.d[2], code == call::SetStt || code == call::GetStt ? m_cpu.d[3] : m_cpu.a[0]);
         m_self.call = code;
         m_progress = 0;
         m_boot.kind = Kind::Closed;
@@ -412,6 +417,7 @@ void System::finish(uint16_t e) {
             listModules();
     }
     if (e == c_restored) return;
+    if (e) m_recording->error = e;
     m_cpu.c = e != 0;
     if (m_trace) describeResult(e);
     if (e && e != c_carry) m_cpu.d[1] = (m_cpu.d[1] & 0xffff0000) | e;
@@ -437,6 +443,8 @@ uint16_t System::dispatch(uint16_t code) {
             return 0;
         case call::Time:
             return time();
+        case call::SetTime:
+            return setTime();
         case call::Sleep:
             return sleep();
         case call::Icpt:
@@ -502,7 +510,6 @@ uint16_t System::dispatch(uint16_t code) {
             note(Line<48>().text("The program reports error ").dec((d[1] & 0xffff) >> 8).put(':').dec(d[1] & 255).c_str());
             return 0;
         case call::SetPriority:
-        case call::SetTime:
         case call::SetUser:
         case call::Suspend:
         case call::Attach:
@@ -601,6 +608,7 @@ bool System::alone() {
 
 void System::send(uint16_t signal, uint16_t to) {
     if (!signal) return;  // in the blocks of the drivers that is none
+    record(c_event, signal, to);
     Process* const p = process(to);
     if (!p) return;
     // The one for each field is told once.

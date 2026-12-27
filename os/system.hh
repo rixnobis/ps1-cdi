@@ -45,6 +45,8 @@ struct Platform {
     virtual void print(const char* text, uint32_t length) = 0;
     // One line of the loader's own: the call trace, and why a program stopped.
     virtual void note(const char* line) = 0;
+    // A line only for the debug output.
+    virtual void log(const char* line) { note(line); }
     // Hundredths of a second since the start.
     virtual uint32_t ticks() = 0;
     // The buttons of a pointing device, button 1 in bit 0, and how far it moved
@@ -105,6 +107,8 @@ class System {
     // before load().
     void lines(int count) { m_lines = count; }
 
+    // Writes down what happened last.
+    void blackBox(const char* why);
     void trace(bool on) { m_trace = on; }
     uint32_t exitCode() const { return m_exitCode; }
     const m68k::State& cpu() const { return m_cpu; }
@@ -292,6 +296,18 @@ class System {
     void exit(uint16_t status);
     Process* process(uint32_t id);
 
+    // blackbox.cpp
+    static constexpr uint16_t c_event = 0x2000;  // the codes of what is no call: signal, play, its end, a missed field
+    struct Record {
+        uint32_t time, last, d0, d1, d2, more;  // the first and the last time, and registers
+        uint16_t code, count, error;
+    };
+    static constexpr unsigned c_records = 112;
+    Record m_box[c_records] = {}, *m_recording = m_box;
+    unsigned m_recorded = 0, m_named = 0;
+    char m_names[6][32] = {};  // of the files that were opened last
+    void record(uint16_t code, uint32_t d0, uint32_t d1 = 0, uint32_t d2 = 0, uint32_t more = 0);
+
     // globals.cpp
     void resetGlobals();
     void tickGlobals();
@@ -353,6 +369,8 @@ class System {
     static void sealModule(uint32_t at, uint32_t size);
     Error time();
     Error date(bool toJulian);
+    uint32_t today(uint32_t& inDay) const;
+    Error setTime();
     Error bitMap(uint16_t code);
     Error parseName();
     Error compareNames();
@@ -479,6 +497,7 @@ class System {
     } m_answer = {};
     uint32_t m_globals = 0, m_descriptor = 0, m_processes = 0, m_directory = 0, m_residents = 0;  // see globals.cpp
     uint32_t m_tick = 0;  // that these have
+    uint32_t m_firstDay = 0, m_firstTime = 0;  // the date and the hundredths of a second in it at the start
     uint32_t m_track = 0;     // where the CD-i track starts, all other numbers count from there
     uint32_t m_size = 0;      // of the track, in sectors
     uint32_t m_block = 0;     // the sector that the drive has next

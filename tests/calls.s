@@ -57,8 +57,16 @@ start:  cmp.b   #'c',(%a5)              | a child of this one
 
         moveq   #1,%d0
         os      0x15                    | F$Time, seconds and a Julian day
-        equal   %d1, 2449718, "the first day"
-        equal   %d2, 0, "is a Sunday"
+        equal   %d1, 2450000, "the first day"
+        equal   %d2, 2, "is a Tuesday"
+        move.l  #0x00040506,%d0
+        move.l  #0x07d10203,%d1
+        os      0x16                    | F$STime
+        moveq   #1,%d0
+        os      0x15
+        equal   %d1, 2451943, "another date"
+        lsr.l   #3,%d0
+        equal   %d0, 1838, "and time"
         move.l  #0x00173b3b,%d0
         move.l  #0x07d0021d,%d1
         os      0x20                    | F$Julian

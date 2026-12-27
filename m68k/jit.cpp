@@ -378,11 +378,9 @@ uint32_t liveAt(uint32_t pc) {
 
 // What the rest of the loader leaves.
 #if !defined(DISC) || defined(TRACK)
-constexpr uint32_t c_arenaWords = 52 * 1024;  // the program is in it too
-#elif defined(STATS)
-constexpr uint32_t c_arenaWords = 54 * 1024;
+constexpr uint32_t c_arenaWords = 56 * 1024;  // the program is in it too
 #else
-constexpr uint32_t c_arenaWords = 56 * 1024;
+constexpr uint32_t c_arenaWords = 60 * 1024;
 #endif
 constexpr uint32_t c_blockWords = 4096;  // more than any block takes
 constexpr unsigned c_table = 1024;       // one block for each address modulo this

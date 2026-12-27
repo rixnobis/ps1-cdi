@@ -61,7 +61,7 @@ namespace {
 #define GUEST 0x100000
 #else
 // More than the megabyte of a player, whose system takes some of it.
-#define GUEST 0x120000
+#define GUEST 0x118000
 #endif
 #endif
 alignas(16) uint8_t s_guest[GUEST];
@@ -133,6 +133,7 @@ struct Console final : cdi::Platform {
         for (; *line; line++) s_terminal.put(*line);
         s_terminal.put('\n');
     }
+    void log(const char* line) override { ramsyscall_printf("%s\n", line); }
     // Whether a picture of the program is in front of the text.
     static bool hidden();
     uint32_t ticks() override {
@@ -325,6 +326,15 @@ void MainScene::frame() {
     s_drive.field();
 #endif
     s_sound.field();
+    {
+        // Select, L1 and R1 for a second.
+        typedef psyqo::AdvancedPad Pad;
+        static int s_held;
+        bool all = g_app.m_pad.isPadConnected(Pad::Pad::Pad1a);
+        for (auto b : {Pad::Button::Select, Pad::Button::L1, Pad::Button::R1}) all = all && g_app.m_pad.isButtonPressed(Pad::Pad::Pad1a, b);
+        s_held = all ? s_held + 1 : 0;
+        if (s_held == 60) s_system.blackBox("asked for");
+    }
     if (!m_done) {
         const uint32_t start = s_fieldStart = scanlines();
         s_translated = s_refused = false;

@@ -225,6 +225,10 @@ uint16_t System::open(bool create) {
     char name[128];
     uint32_t end;
     if (!pathName(m_cpu.a[0], name, sizeof(name), &end)) return error::BadPathName;
+    if (m_progress == 0) {
+        char* const known = m_names[m_named++ % 6];
+        for (unsigned i = 0; i < 31; i++) known[i] = i && !known[i - 1] ? 0 : name[i];
+    }
     Path fresh = {};
     fresh.mode = mode;
     if (same("/term", name) || same("/t2", name)) {

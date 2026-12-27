@@ -358,6 +358,7 @@ void System::field(Display::Sink& sink) {
 }
 
 void System::missedField() {
+    record(c_event + 3, 0);
     if (shown() && m_display.signaled()) lineReached();
 }
 

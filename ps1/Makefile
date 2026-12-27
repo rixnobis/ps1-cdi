@@ -17,6 +17,7 @@ sound.cpp \
 video.cpp \
 ../m68k/m68k.cpp \
 ../m68k/jit.cpp \
+../os/blackbox.cpp \
 ../os/calls.cpp \
 ../os/disc.cpp \
 ../os/display.cpp \
@@ -38,7 +39,7 @@ video.cpp \
 CPPFLAGS += -I.. -I../nugget
 CXXFLAGS = -std=c++20
 # Room for translated code is worth more than speed in these.
-SMALL = calls disc events files globals library math memory play process real services sound system traps video
+SMALL = blackbox calls disc events files globals library math memory play process real services sound system traps video
 $(SMALL:%=../os/%.o) drive.o: CPPFLAGS += -Os
 ../m68k/m68k.o ../m68k/jit.o main.o: CPPFLAGS += -O2
 ifndef INTERPRETER

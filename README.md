@@ -32,7 +32,7 @@ It is early. What works today, checked on a SCPH-1001 if not said otherwise:
 - the C library module of the player, `cio`: files with and without a buffer, the `printf` and `scanf` families, `malloc` and its
   relatives, time and dates. `tests/cio.s` checks 93 things about it, 9 of them with files on a disc, those in PCSX-Redux only. Eight functions
   of its 70 are missing, the ones for directories, `os9exec` and `modloadp`. A program that calls one of them stops with its name;
-- signals and a routine of the program that takes them, alarms, events, and the kernel's smaller calls: `tests/calls.s` checks 86 things about those, line control tables, and files in `/nvr`;
+- signals and a routine of the program that takes them, alarms, events, and the kernel's smaller calls: `tests/calls.s` checks 88 things about those, line control tables, and files in `/nvr`;
 - memory, time, sleep, the terminal (text on the screen and on the debug output), and files in `/nvr`, which are kept
   in memory and lost at power-off;
 - pictures made with the display control calls (`SS_DC`): both planes, 4, 7 and 8 bits per pixel, the colors, color keys,
@@ -45,6 +45,9 @@ It is early. What works today, checked on a SCPH-1001 if not said otherwise:
 - the [controller test](https://github.com/TwBurn/cdi-debugcontrol) by TwBurn, at the full 60 fields per second;
 - three of the examples of [clang-retro/cdi-sdk](https://github.com/clang-retro/cdi-sdk): `hello`, `sysinfo`, and
   `abitest`, which passes its 32 checks.
+
+When something looks wrong, hold Select, L1 and R1 for a second: the loader writes the last hundred or so calls, signals and plays, and
+the settings of both planes, to the debug output, between two lines with "black box" in them. A stop does it too.
 
 How fast the program's own code runs, on a SCPH-1001, over the controller test's start:
 

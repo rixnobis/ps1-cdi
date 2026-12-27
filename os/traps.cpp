@@ -153,6 +153,7 @@ void System::trapped() {
         m_self.call = c_libraryCall | function;
         m_calls++;
         if (m_trace) traceCall(m_self.call);
+        record(m_self.call, m_cpu.d[0], m_cpu.d[1]);
         m_progress = m_work = 0;
         finish(library(function));
         return;
