@@ -149,6 +149,9 @@ class MainScene final : public psyqo::Scene {
 };
 
 MainScene s_scene;
+#ifdef STATS
+uint32_t s_busy;  // scanlines spent in the program and its system calls
+#endif
 
 void App::prepare() {
     psyqo::GPU::Configuration config;
@@ -186,6 +189,9 @@ void MainScene::frame() {
         do {
             status = s_system.run(2000);
         } while (status == cdi::System::Status::Running && scanlines() - start < 200);
+#ifdef STATS
+        s_busy += scanlines() - start;
+#endif
         if (status == cdi::System::Status::Exited) {
             s_console.note(cdi::Line<64>()
                                .text("exit status ")
@@ -208,9 +214,9 @@ void MainScene::frame() {
         s_rows += s_renderer.stats.rows;
         if (++s_frames == 60) {
             const uint32_t now = scanlines(), count = s_system.instructions();
-            ramsyscall_printf("60 fields in %u lines, %u instructions, %u rows copied, %u runs in the last\n",
-                              now - s_start, count - s_before, s_rows, s_renderer.stats.runs);
-            s_frames = s_rows = 0;
+            ramsyscall_printf("60 fields in %u lines, %u of them for %u instructions, %u rows copied, %u runs in the last\n",
+                              now - s_start, s_busy, count - s_before, s_rows, s_renderer.stats.runs);
+            s_frames = s_rows = s_busy = 0;
             s_start = now;
             s_before = count;
         }
