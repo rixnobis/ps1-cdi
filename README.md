@@ -26,6 +26,7 @@ It is early. What works today, checked on a SCPH-1001 if not said otherwise:
 - a second process that shows something while the first one waits for it (`F$Fork`, `F$Wait`, `F$Chain`), and program modules by
   their names (`F$Load`, `F$Link`, `F$UnLoad`), where the higher revision of two replaces the other. Two foxes take turns that
   way (`tests/family.py`). Processes that run at the same time are not there;
+- trap handlers that a program brings itself (`F$TLink`, `tests/traps.s`), linked at the start or by the first call;
 - signals and a routine of the program that takes them, alarms, events, and the kernel's smaller calls: `tests/calls.s` checks 72 things about those, line control tables, and files in `/nvr`;
 - memory, time, sleep, the terminal (text on the screen and on the debug output), and files in `/nvr`, which are kept
   in memory and lost at power-off;
@@ -49,7 +50,9 @@ How fast the program's own code runs, on a SCPH-1001, over the controller test's
 How many of those a real player does in a second is not measured here.
 
 Translating takes one or two milliseconds for each piece of code, so there is only so much of it in a field, and the
-rest is interpreted until a later one.
+rest is interpreted until a later one. Code outside of program modules can be replaced while the program runs, by the program or from
+the disc. A piece of that looks for marks of a store before it runs, which costs about one percent in `tests/walk.s`, and is compared with
+its source when there are any (`tests/patch.s`).
 
 The fox is 384 by 280 pixels in 25863 bytes, and all of the visible 240 lines are unpacked for every step that it
 moves. With everything else that takes up to 255 of the 263 scanlines of a field, so it is 60 steps per second, and not
@@ -77,8 +80,8 @@ from what the decoder on a PC makes of them, after the best short filter for the
 notes, most at 18900 Hz: 1 dB at 2 to 4 kHz, 4 dB up to 7 kHz.
 
 Not there yet: RGB pictures, the drawing calls
-(`SS_DM`, `SS_DR`), the graphics cursor, CD audio, the error maps of `SS_Play`, trap handler modules, and the timing of
-the player's CPU. There is no commercial disc here to test with: expect one to stop at something that is missing.
+(`SS_DM`, `SS_DR`), the graphics cursor, CD audio, the error maps of `SS_Play`, the `math` and `cio` modules of the
+player, and the timing of its CPU. There is no commercial disc here to test with: expect one to stop at something that is missing.
 
 ## Building
 

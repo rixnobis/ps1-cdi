@@ -325,6 +325,9 @@ int main(int argc, char** argv) {
                 if (!picture && status == cdi::System::Status::Waiting) usleep(16667);
                 sink.runs = 0;
                 system.field(sink);
+#ifdef M68K_JIT
+                m68k::jit::sweep();
+#endif
                 memset(cdi::Guest::written, 0, sizeof(cdi::Guest::written));  // as on the console
                 if (picture && --fields == 0) {
                     fprintf(stderr, "[%d runs of lines, %u system calls]\n", sink.runs, system.calls());

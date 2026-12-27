@@ -39,6 +39,7 @@ namespace m68k::jit {
 
 Stats g_stats;
 bool (*g_mayTranslate)();
+bool (*g_constant)(uint32_t);
 
 #ifdef M68K_HOST
 unsigned g_maxInstructions = 64, g_threshold = 4;
@@ -376,7 +377,7 @@ uint32_t liveAt(uint32_t pc) {
 // ---- memory for code, and how to find it
 
 #if defined(DISC) && !defined(TRACK)
-constexpr uint32_t c_arenaWords = 64 * 1024;
+constexpr uint32_t c_arenaWords = 60 * 1024;
 #else
 constexpr uint32_t c_arenaWords = 56 * 1024;  // the program is in the loader too
 #endif
@@ -393,6 +394,7 @@ uint32_t* s_free;
 uint32_t* s_first;  // the first word after the common code
 bool s_waiting;     // the memory is full, since s_since interpreted instructions
 uint32_t s_since;
+uint32_t s_ran;     // instructions since the last reset
 uint32_t s_enter, s_exit, s_fault, s_dispatch;
 #ifdef M68K_HOST
 uint8_t s_kinds[c_arenaWords];
@@ -412,6 +414,23 @@ constexpr unsigned c_lists = 256;
 uint32_t* s_lists[c_lists];
 uint32_t*& list(uint32_t pc) { return s_lists[(pc >> 1 ^ pc >> 9) % c_lists]; }
 const uint32_t* listed(uint32_t pc);
+
+// Blocks of code that may be replaced have four more words before those, and are in a list for the
+// 4 KB they start in.
+constexpr unsigned c_loose = 4;
+struct Loose {
+    uint32_t sum;           // of the code
+    uint16_t bytes, after;  // how much code, and the next one in the list, or 0
+    uint32_t body;          // the translation without the look at the marks, or 0
+    uint32_t words;         // how large it is
+};
+static_assert(sizeof(Loose) == c_loose * 4);
+constexpr unsigned c_pageShift = 12, c_pages = 0x200000 >> c_pageShift;
+uint16_t s_pages[c_pages];
+uint32_t s_dead;  // words of blocks that were dropped
+Loose& loose(uint32_t* block) { return *reinterpret_cast<Loose*>(block - c_loose); }
+bool isConstant(uint32_t pc) { return !g_constant || g_constant(pc); }
+
 uint32_t addressOf(const volatile void* p) { return (uint32_t)(uintptr_t)p; }
 constexpr uint32_t upper(uint32_t a) { return (a + 0x8000) >> 16; }
 constexpr int16_t lower(uint32_t a) { return (int16_t)a; }
@@ -431,6 +450,61 @@ void flush() {
 #ifndef M68K_HOST
     flushCache();
 #endif
+}
+
+uint32_t sumOf(uint32_t from, uint32_t bytes) {
+    typedef uint32_t __attribute__((may_alias)) Long;
+    uint32_t sum = bytes;
+    const auto add = [&](uint32_t v) { sum += (sum << 5) + v; };
+    if ((from & 2) && bytes) {
+        add(GuestBus::get16(from));
+        from += 2;
+        bytes -= 2;
+    }
+    const Long* w = reinterpret_cast<const Long*>(GuestBus::host(from));
+    for (; bytes >= 4; bytes -= 4) add(*w++);
+    if (bytes) add(*reinterpret_cast<const Word*>(w));
+    return sum;
+}
+
+// Takes a block out of the lists, and has everybody who still jumps to it come back.
+void drop(uint32_t* block) {
+    const uint32_t pc = block[0] & ~1;
+    const uint32_t index = block - s_arena;
+    uint32_t** l = &list(pc);
+    if (*l == block) {
+        *l = block[1] ? s_arena + block[1] : nullptr;
+    } else {
+        for (uint32_t* b = *l; b; b = b[1] ? s_arena + b[1] : nullptr) {
+            if (b[1] != index) continue;
+            b[1] = block[1];
+            break;
+        }
+    }
+    uint16_t* at = &s_pages[pc >> c_pageShift & (c_pages - 1)];
+    while (*at && *at != index) at = &loose(s_arena + *at).after;
+    if (*at) *at = loose(block).after;
+    Entry& e = entry(pc);
+    if (e.pc == pc) e = {0xffffffff, 0};
+    s_seen[(pc >> 1) % c_table] = 0;
+    s_dead += loose(block).words;
+    g_stats.dropped++;
+    if (block[0] & 1) return;
+    // At least five words are there, see translate().
+    uint32_t* const p = block + 2;
+    p[0] = lui(Reg::V0, pc >> 16);
+    p[1] = ori(Reg::V0, Reg::V0, pc & 0xffff);
+    p[2] = j(s_exit);
+    p[3] = move(Reg::V1, Reg::R0);
+#ifdef M68K_HOST
+    for (int i = 0; i < 4; i++) s_kinds[p - s_arena + i] = 0;
+#endif
+}
+
+bool fits(uint32_t* block) {
+    g_stats.checked++;
+    const Loose& l = loose(block);
+    return sumOf(block[0] & ~1, l.bytes) == l.sum;
 }
 
 // ---- the translator
@@ -463,7 +537,8 @@ struct Condition {
 
 class Translator {
   public:
-    uint32_t translate(uint32_t start);
+    // Without a block, the code is constant.
+    uint32_t translate(uint32_t start, uint32_t* block);
     void common();
 
   private:
@@ -639,6 +714,7 @@ class Translator {
             c.undo[i].by = i < m_undos ? m_undoBy[i] : 0;
         }
     }
+    uint32_t* look(uint32_t from, uint32_t to);
     void leave(uint32_t pc, uint32_t reason, int32_t count);
     void fault(uint32_t pc, int32_t count);
     void chain(uint32_t pc, int32_t count, bool budget);
@@ -760,6 +836,43 @@ class Translator {
     void push(const Value&);
     Reg pop();
 };
+
+// Branches away if there is a mark at the code from `from` to `to`, two bytes earlier included, as
+// GuestBus::changed() does it. It takes five words or more.
+uint32_t* Translator::look(uint32_t from, uint32_t to) {
+    const uint32_t first = (from - 2) >> GuestBus::c_blockShift, last = (to - 1) >> GuestBus::c_blockShift;
+    const uint32_t marks = addressOf(GuestBus::written);
+    const uint32_t base = marks + (first & (GuestBus::c_blocks - 1) & ~3);
+    // The address of the last word has to have the same upper half: 11 marks at most, for 64 instructions.
+    int low = lower(base);
+    if (low > 0x7fff - 16) {
+        li(rTmp, base);
+        low = 0;
+    } else {
+        emit(lui(rTmp, upper(base)));
+    }
+    bool any = false;
+    for (uint32_t w = first & ~3; w <= last; w += 4) {
+        uint32_t mask = 0xffffffff;
+        if (w < first) mask <<= (first - w) * 8;
+        if (w + 3 > last) mask &= 0xffffffff >> (w + 3 - last) * 8;
+        const Reg to = any ? rVal : rAt;
+        emit(lw(to, low + int(w - (first & ~3)), rTmp), 2);
+        if (mask != 0xffffffff) {
+            // Other marks than those out, by shifts.
+            const unsigned right = w < first ? (first - w) * 8 : 0, left = w + 3 > last ? (w + 3 - last) * 8 : 0;
+            if (right) emit(srl(to, to, right));
+            if (left) emit(sll(to, to, left + right));
+        }
+        if (any) emit(orr(rAt, rAt, rVal));
+        any = true;
+    }
+    emit(bne(rAt, r0, 0));
+    uint32_t* const at = p - 1;
+    raw(nop());
+    label();
+    return at;
+}
 
 void Translator::leave(uint32_t pc, uint32_t reason, int32_t count) {
     li(rAt, pc);
@@ -2044,7 +2157,9 @@ void Translator::common() {
 
 // Returns the address of the translation, or 0 if the instruction at `start`
 // has to be interpreted.
-uint32_t Translator::translate(uint32_t start) {
+uint32_t Translator::translate(uint32_t start, uint32_t* block) {
+    // What follows code that can be replaced may be something else later.
+    const auto liveAfter = [&](uint32_t pc) { return block || !isConstant(pc) ? uint32_t(All) : liveAt(pc); };
     static Insn list[c_most];
     static uint8_t live[c_most], exits[c_most];
     unsigned most = c_most;
@@ -2070,7 +2185,8 @@ uint32_t Translator::translate(uint32_t start) {
         n++;
         pc = i.kind == Kind::Goto ? i.target : i.next;
         if (i.kind == Kind::Call || i.kind == Kind::Dynamic) break;
-        exits[n - 1] = i.kind == Kind::Branch && i.target != start ? liveAt(i.target) : 0;
+        exits[n - 1] = i.kind == Kind::Branch && i.target != start ? liveAfter(i.target) : 0;
+        if (block && i.kind == Kind::Goto) break;  // so that it is one piece
         if (i.kind == Kind::Goto) {
             bool again = false;
             for (unsigned k = 0; k < n; k++) again |= list[k].pc == pc;
@@ -2082,7 +2198,7 @@ uint32_t Translator::translate(uint32_t start) {
         const Insn& end = list[n - 1];
         const bool jumps = end.kind == Kind::Call || end.kind == Kind::Dynamic;
         pc = end.kind == Kind::Goto ? end.target : end.next;
-        const uint32_t out = end.kind == Kind::Dynamic ? All : liveAt(end.kind == Kind::Call ? end.target : pc);
+        const uint32_t out = end.kind == Kind::Dynamic ? uint32_t(All) : liveAfter(end.kind == Kind::Call ? end.target : pc);
         // Twice, as the block may go back to its start: what is live there has
         // to be known first.
         uint32_t head = All;
@@ -2109,6 +2225,12 @@ uint32_t Translator::translate(uint32_t start) {
             m_known[i] = 32;
             forget(i);
             m_marks[i].any = false;
+        }
+        uint32_t* written = nullptr;
+        if (block) {
+            loose(block).bytes = end.next - start;
+            written = look(start, end.next);
+            m_head = p;
         }
         unsigned k = 0;
         for (; k < n; k++) {
@@ -2156,7 +2278,22 @@ uint32_t Translator::translate(uint32_t start) {
             }
             fault(x.pc, x.count);
         }
+        if (block) {
+            aim(written, p);
+            label();
+            leave(start, addressOf(block) | 2, 0);
+            loose(block).body = addressOf(m_head);
+        }
         s_free = p;
+        // What comes next without a jump is as busy as this was, so it doesn't have to show that first.
+        if (!jumps) {
+            if (interpret && okCode(pc)) {
+                Insn i;
+                decode(pc, i);
+                pc = i.next;
+            }
+            s_seen[(pc >> 1) % c_table] = 255;
+        }
         g_stats.blocks++;
         g_stats.words += p - first;
         return addressOf(first);
@@ -2195,14 +2332,26 @@ uint32_t find(uint32_t pc) {
             s_waiting = true;
             s_since = g_stats.steps;
         }
-        if (g_stats.steps - s_since < c_patience) return 0;
+        // Not when the last time is long ago, or when much of the room is for code that is gone.
+        if (s_ran < c_patience * 12 && s_dead < c_arenaWords / 4 && g_stats.steps - s_since < c_patience) return 0;
         reset(*s_state);
         g_stats.full++;
     }
     if (g_mayTranslate && !g_mayTranslate()) return 0;
+    const bool constant = isConstant(pc);
+    if (!constant) s_free += c_loose;
     uint32_t* const block = s_free;
     s_free += 2;
-    e.code = s_translator.translate(pc);
+    if (!constant) loose(block).bytes = 10;  // the longest instruction
+    e.code = s_translator.translate(pc, constant ? nullptr : block);
+    if (!constant) {
+        Loose& l = loose(block);
+        uint16_t& first = s_pages[pc >> c_pageShift & (c_pages - 1)];
+        l.sum = sumOf(pc, l.bytes);
+        l.words = s_free - block + c_loose;
+        l.after = first;
+        first = block - s_arena;
+    }
     e.pc = pc;
     uint32_t*& before = list(pc);
     block[0] = pc | !e.code;
@@ -2246,17 +2395,54 @@ void reset(State& s) {
     for (auto& e : s_table) e = {0xffffffff, 0};
     for (auto& e : s_seen) e = 0;
     for (auto& l : s_lists) l = nullptr;
+    for (auto& p : s_pages) p = 0;
+    s_dead = s_ran = 0;
     s_waiting = false;
     s_translator.common();
     g_stats.resets++;
     flush();
 }
 
+void sweep() {
+    // The marks of 4 KB are 64 bytes.
+    constexpr unsigned c_words = (1 << c_pageShift) / GuestBus::c_blockSize / 4;
+    typedef uint32_t __attribute__((may_alias)) Four;
+    const auto any = [](unsigned page) {
+        if (page >= c_pages) return false;
+        const Four* w = reinterpret_cast<const Four*>(GuestBus::written) + page * c_words;
+        uint32_t all = 0;
+        for (unsigned i = 0; i < c_words; i += 4) all |= w[i] | w[i + 1] | w[i + 2] | w[i + 3];
+        return all != 0;
+    };
+    const uint32_t before = g_stats.dropped;
+    for (unsigned page = 0; page < c_pages; page++) {
+        // A long that begins in the one before has its mark there.
+        if (!s_pages[page] || !(any(page) || any(page + 1) || (page && any(page - 1)))) continue;
+        for (unsigned index = s_pages[page]; index;) {
+            uint32_t* const block = s_arena + index;
+            index = loose(block).after;
+            const uint32_t pc = block[0] & ~1;
+            if (GuestBus::changed(pc, pc + loose(block).bytes) && !fits(block)) drop(block);
+        }
+    }
+    if (before != g_stats.dropped) flush();
+}
+
+void forget(uint32_t from, uint32_t size) {
+    for (uint32_t* l : s_lists) {
+        for (uint32_t* b = l; b; b = b[1] ? s_arena + b[1] : nullptr) {
+            const uint32_t pc = b[0] & ~1;
+            if (pc - from < size && isConstant(pc)) return reset(*s_state);
+        }
+    }
+}
+
 Stop run(State& s, int32_t count) {
     s.stop = Stop::None;
     s.left = count;
     s.unused = 0;
-    uint32_t site = 0;  // a jump that can go directly to what comes next
+    uint32_t site = 0;   // a jump that can go directly to what comes next
+    uint32_t again = 0;  // a block that was found to be right, for one time
     while (s.left > 0) {
         const uint32_t pc = s.pc;
         if ((pc & 1) || !okCode(pc)) {
@@ -2268,7 +2454,8 @@ Stop run(State& s, int32_t count) {
             }
         }
         const uint32_t resets = g_stats.resets;
-        const uint32_t code = okCode(pc) ? find(pc) : 0;
+        const uint32_t code = again ? again : okCode(pc) ? find(pc) : 0;
+        again = 0;
         if (!code) {
             // Up to the next jump, as that is where a block can start.
             while (true) {
@@ -2294,7 +2481,16 @@ Stop run(State& s, int32_t count) {
         reinterpret_cast<void (*)(uint32_t)>(s_enter)(code);
 #endif
         site = 0;
-        if (s_reason == 1) {
+        if ((s_reason & 3) == 2) {
+            // Something was written at the code of this block, or near it.
+            uint32_t* const block = reinterpret_cast<uint32_t*>(uintptr_t(s_reason & ~3));
+            if (fits(block)) {
+                again = loose(block).body;
+            } else {
+                drop(block);
+                flush();
+            }
+        } else if (s_reason == 1) {
             if (s.left <= 0) break;
             const Stop why = interpret(s);
             if (why != Stop::Budget) return why;
@@ -2303,6 +2499,7 @@ Stop run(State& s, int32_t count) {
         }
     }
     s.unused = s.left;
+    s_ran += count - s.left;
     return Stop::Budget;
 }
 

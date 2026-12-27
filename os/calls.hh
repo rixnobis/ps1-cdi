@@ -136,6 +136,9 @@ enum : uint16_t {
 namespace error {
 enum : uint16_t {
     None = 0,
+    BadFormat = 65,
+    NoNumber = 66,
+    IllegalArgument = 67,
     PathTableFull = 200,
     BadPath = 201,
     BadMode = 203,
@@ -170,6 +173,7 @@ enum : uint16_t {
     BadEvent = 167,
     Different = 165,
     EventBusy = 169,
+    BadTrap = 227,
     KnownModule = 231,
     BadName = 235,
 };

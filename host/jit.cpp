@@ -341,6 +341,7 @@ unsigned instruction(uint16_t* w) {
 uint32_t reg(const State& s, int i) { return i < 8 ? s.d[i] : s.a[i - 8]; }
 
 uint64_t s_done;
+unsigned s_replaced;
 
 bool fuzz(uint32_t seed, unsigned* self) {
     s_seed = seed * 2654435761u + 1;
@@ -405,10 +406,30 @@ bool fuzz(uint32_t seed, unsigned* self) {
     GuestBus::base = s_memory[1];
     jit::g_threshold = rnd() % 3;
     jit::g_maxInstructions = rnd() % 3 ? 64 : 1 + rnd() % 8;
+    // Every other program has its code in memory that is not constant, and somebody replaces
+    // parts of it from time to time.
+    static bool s_loose;
+    s_loose = seed & 1;
+    jit::g_constant = [](uint32_t) { return !s_loose; };
     jit::reset(s[1]);
     for (int turn = 0; turn < 40; turn++) {
         const int32_t budget = 1 + rnd() % 120;
         GuestBus::base = s_memory[1];
+        if (s_loose && rnd() % 3 == 0) {
+            s[1].ccr(s[0].ccr());  // the new code may read flags that nobody would have before
+            uint32_t to = starts[rnd() % count], from = starts[rnd() % count];
+            for (int n = 1 + rnd() % 6; n && to < end - 2 && from < end - 2; n--, to += 2, from += 2) {
+                const uint16_t v = *(uint16_t*)(s_memory[0] + from);
+                put(to, v);
+                GuestBus::put16(to, v);
+                *(uint16_t*)(original + to - c_code) = v;
+                s_replaced++;
+            }
+            if (rnd() & 1) {
+                jit::sweep();
+                memset(GuestBus::written, 0, sizeof(GuestBus::written));
+            }
+        }
         static uint8_t before[sizeof(s_memory[0])];
         memcpy(before, s_memory[1], sizeof(before));
         const Stop b = jit::run(s[1], budget);
@@ -419,7 +440,10 @@ bool fuzz(uint32_t seed, unsigned* self) {
         for (uint32_t i = GuestBus::low; i < GuestBus::low + GuestBus::size; i++) {
             if (before[i] != s_memory[1][i] && !GuestBus::changed(i & ~1, (i & ~1) + 1)) unmarked = i;
         }
-        memset(GuestBus::written, 0, sizeof(GuestBus::written));
+        if (!s_loose || rnd() & 1) {
+            jit::sweep();
+            memset(GuestBus::written, 0, sizeof(GuestBus::written));
+        }
         Stop a = Stop::Budget;
         GuestBus::guardUsed = false;
         if (done) a = run<GuestBus>(s[0], done);
@@ -501,6 +525,7 @@ int main(int argc, char** argv) {
         const uint32_t first = atoi(argv[2]), count = atoi(argv[3]);
         unsigned bad = 0, self = 0;
         for (uint32_t i = 0; i < count; i++) bad += !fuzz(first + i, &self);
+        printf("%u words of code replaced, %u blocks compared with theirs, %u dropped\n", s_replaced, jit::g_stats.checked, jit::g_stats.dropped);
         printf("%u programs, %u of them wrote over themselves, %u bad; %llu instructions, %u of them interpreted, %u blocks\n", count, self,
                bad, (unsigned long long)s_done, jit::g_stats.steps,
                jit::g_stats.blocks);

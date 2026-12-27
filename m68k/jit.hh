@@ -30,8 +30,11 @@ SOFTWARE.
 // that it can't translate, and for the ones that end in an error, so that the
 // error is described in one place only.
 //
-// Not handled: code that changes itself. Programs for this system are modules,
-// and those are constant by its rules. reset() is there for whoever loads one.
+// Code can be replaced by other code. Program modules are constant by the rules of the system, so
+// what is in one is translated for good, and forget() is there for when one goes. Everywhere else,
+// a program may load or write code: a block of that looks first whether something
+// was written there, by GuestBus::written, and is compared with what it was made from then. Not
+// handled: a block that changes itself while it runs.
 
 #pragma once
 
@@ -55,12 +58,20 @@ Stop run(State&, int32_t count);
 // Without a function there is no limit.
 extern bool (*g_mayTranslate)();
 
+// Whether the code at an address stays as it is until forget(). Without a function, all of it does.
+extern bool (*g_constant)(uint32_t pc);
+// The constant code from `from` on can become something else.
+void forget(uint32_t from, uint32_t size);
+// Has to be called before the marks in GuestBus::written are taken away.
+void sweep();
+
 struct Stats {
     uint32_t blocks, words, resets, links;
     uint32_t full;      // resets because there was no room for more
     uint32_t repeated;  // blocks at addresses that had one before, roughly, with STATS
     uint32_t steps;  // instructions that went through the interpreter
     uint32_t exits;  // returns from translated code
+    uint32_t checked, dropped;  // blocks that were compared with their code, and the ones that didn't fit anymore
 #ifdef STATS
     uint32_t kinds[1024];  // the ones that were interpreted, by the upper ten bits
 #endif

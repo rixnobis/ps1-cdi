@@ -163,7 +163,12 @@ class System {
         uint32_t hidden;    // one bit for each that another one has replaced
         uint16_t links;
     };
-    static constexpr unsigned c_signals = 32, c_paths = 32, c_depth = 3;
+    static constexpr unsigned c_signals = 32, c_paths = 32, c_depth = 3, c_traps = 16;
+    // What a process has linked to one of its TRAP instructions.
+    struct Trap {
+        enum Kind : uint8_t { None, Module, Math, Library } kind;
+        uint32_t module, data;  // the module, and the memory it was given or 0
+    };
     static constexpr uint8_t c_closed = 0xff;
     struct Process {
         m68k::State cpu;  // while it is not awake
@@ -178,6 +183,7 @@ class System {
         uint16_t queue[c_signals];
         unsigned working, execution;  // the current directories
         uint8_t path[c_paths];        // in m_open
+        Trap trap[c_traps];           // the one of number 0 is never used
     };
     struct Table {
         uint32_t at;  // 0 when free
@@ -270,8 +276,10 @@ class System {
     ModuleFile* fileOf(uint32_t module);
     void unlink(uint32_t module);
     bool runs(const ModuleFile&);
+    bool constant(uint32_t at) const;
     Error unload();
     Error loadFile(const char* name, unsigned from);
+    static Error initialize(uint32_t module, uint32_t base, uint32_t total);
     Error start(Process&, uint32_t module, uint32_t extra, uint32_t parameters);
     bool takeParameters();
     Error program(uint32_t& module, uint32_t& end);
@@ -282,6 +290,17 @@ class System {
     void clear(Process&);
     void exit(uint16_t status);
     Process* process(uint32_t id);
+
+    // traps.cpp
+    Error linkTrap();
+    void unlinkTrap(Trap&);
+    void unlinkTraps(Process&);
+    bool push(uint32_t code, uint32_t pc);
+    void trapped();
+
+    // math.cpp
+    bool math(uint32_t function);
+    Error number(bool sign, bool point, struct Number&);
 
     // services.cpp
     static uint32_t moduleCrc(uint32_t at, uint32_t size, uint32_t crc);
@@ -361,7 +380,7 @@ class System {
     uint32_t m_seenCount = 0, m_hidden = 0;
     bool m_quiet = false;
     uint16_t m_told = 0;  // the line signal, when it was printed
-    uint32_t m_lowReads = 0, m_calls = 0, m_instructions = 0, m_exitCode = 0;
+    uint32_t m_lowReads = 0, m_mathNotes = 0, m_calls = 0, m_instructions = 0, m_exitCode = 0;
     uint16_t m_lineSignal = 0, m_lineCount = 0, m_lineOwner = 0;
     bool m_shown = false, m_trace = false, m_stopped = false, m_exited = false, m_event = false;
     int m_lines = 240;

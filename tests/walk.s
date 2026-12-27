@@ -1,7 +1,8 @@
 | What a game with a side view asks for in every step: a wall of 768 by 240 pixels in plane B, of
 | which 384 columns are seen and move by two in every step, by another address for each of the
 | lines; and four figures of 48 by 64 pixels in plane A, that the program takes away and draws
-| again itself, pixel by pixel.
+| again itself, pixel by pixel. With FRAMES they are routines that draw them, one for each picture, and with
+| LOADED those are copied to other memory first, as if they came from the disc.
 
         .equ    I_Open, 0x84
         .equ    I_SetStt, 0x8e
@@ -64,6 +65,7 @@ module: .word   0x4afc                  | sync
         .equ    step, path + 22
         .equ    count, path + 24
         .equ    places, path + 28       | where the figures are
+        .equ    routines, path + 48
         .equ    figure, path + 64
         .equ    lines, figure + WIDE * HIGH
 
@@ -84,6 +86,22 @@ start:  moveq   #3,%d0                  | read and write
         move.l  #0x81,%d1
         os      F_SRqCMem
         move.l  %a2,(wall,%a6)
+
+        .ifdef  FRAMES
+        lea     (module,%pc),%a0
+        add.l   #frames - module,%a0
+        .ifdef  LOADED
+        move.l  #framesend - frames,%d0
+        move.l  #0x80,%d1
+        os      F_SRqCMem
+        movea.l %a2,%a1
+        move.l  #(framesend - frames) / 4 - 1,%d0
+1:      move.l  (%a0)+,(%a1)+
+        dbra    %d0,1b
+        movea.l %a2,%a0
+        .endif
+        move.l  %a0,(routines,%a6)
+        .endif
 
         movea.l (front,%a6),%a0         | nothing in front
         move.w  #384 * 240 / 4 - 1,%d0
@@ -263,8 +281,7 @@ loop:   move.l  (event,%a6),%d0
         add.w   %d3,%d0
         and.w   #FRAMES - 1,%d0
         lsl.w   #2,%d0
-        lea     (module,%pc),%a0
-        add.l   #frames - module,%a0
+        movea.l (routines,%a6),%a0
         move.l  (%a0,%d0.w),%d0
         jsr     (%a0,%d0.l)
         addq.w  #1,%d3
@@ -384,5 +401,7 @@ frame1:
         rts
         .set    n, n + 1
         .endr
+        .balign 4
+framesend:
         .endif
         .balign 4

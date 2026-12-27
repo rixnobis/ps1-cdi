@@ -5,6 +5,7 @@
 *.ps-exe
 ps1/module.h
 host/out/
+fuzz.bin
 tests/fox.png
 __pycache__/
 tests/aurora.png

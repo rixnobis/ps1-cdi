@@ -56,7 +56,7 @@ uint16_t System::begin(uint32_t module, const char* parameters) {
 
 void System::reset() {
     m_cpu = {};
-    m_lowReads = m_calls = m_instructions = m_exitCode = 0;
+    m_lowReads = m_mathNotes = m_calls = m_instructions = m_exitCode = 0;
     m_self = {};
     m_self.id = 2;
     m_self.working = m_self.execution = 1;
@@ -78,6 +78,12 @@ void System::reset() {
     m_mount = Mount::None;
     m_stopped = m_exited = false;
     resetMemory();
+#ifdef M68K_JIT
+    static System* s_this;
+    s_this = this;
+    m68k::jit::g_constant = [](uint32_t pc) { return s_this->constant(pc); };
+    m68k::jit::reset(m_cpu);
+#endif
     resetPaths();
     resetVideo();
     resetSound();
@@ -332,10 +338,9 @@ System::Status System::step(int32_t& instructions) {
             return Status::Stopped;
         }
         if (m_cpu.trap != 0) {
-            Line<64> line;
-            line.text("trap #").dec(m_cpu.trap).text(" has no handler, function ").hex(Guest::get16(m_cpu.pc), 4);
-            stop(line.c_str());
-            return Status::Stopped;
+            trapped();
+            if (m_stopped) return Status::Stopped;
+            continue;
         }
         const uint16_t code = Guest::get16(m_cpu.pc);
         m_cpu.pc += 2;
@@ -482,6 +487,8 @@ uint16_t System::dispatch(uint16_t code) {
         case call::Detach:
         case call::CacheControl:
             return without(callInfo(code)->name);
+        case call::TLink:
+            return linkTrap();
         case call::Link:
             return link(false);
         case call::Load:

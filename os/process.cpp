@@ -27,6 +27,7 @@ SOFTWARE.
 // F$Fork, and its child starts when the parent waits for it with F$Wait, which is what one does
 // that wants something shown and then goes on by itself.
 
+#include "os/module.hh"
 #include "os/system.hh"
 #include "os/text.hh"
 
@@ -36,9 +37,9 @@ SOFTWARE.
 
 namespace cdi {
 
-namespace {
+using namespace header;
 
-enum { M_Size = 4, M_Name = 0x0c, M_Type = 0x12, M_Attributes = 0x14, M_Entry = 0x30, M_Data = 0x38, M_Stack = 0x3c, M_Init = 0x40, M_Refs = 0x44 };
+namespace {
 
 char lower(char c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 
@@ -93,9 +94,6 @@ uint16_t System::addModules(uint32_t at, uint32_t size) {
             for (uint32_t i = 0; i < 4 && i < size - end; i++) line.hex(Guest::get8(at + end + i), 2);
             note(line.c_str());
         }
-#ifdef M68K_JIT
-        m68k::jit::reset(m_cpu);  // there may have been other code in that place
-#endif
         return 0;
     }
     return error::MemoryFull;
@@ -156,7 +154,27 @@ void System::unlink(uint32_t module) {
     ModuleFile* const f = fileOf(module);
     if (!f || (f->links && --f->links) || runs(*f)) return;
     release(f->at);
+#ifdef M68K_JIT
+    m68k::jit::forget(f->at, f->size);
+#endif
     f->at = 0;
+}
+
+// Whether an address is in a module with a program, a subroutine or a trap handler. Those don't
+// change, but what is in one with data may be code too, and that can.
+bool System::constant(uint32_t at) const {
+    for (const auto& f : m_modules) {
+        if (!f.at || at - f.at >= f.size) continue;
+        uint32_t module = f.at;
+        while (true) {
+            const uint32_t size = (Guest::get32(module + M_Size) + 1) & ~1;
+            if (at - module < size) break;
+            module += size;
+        }
+        const uint32_t type = Guest::get8(module + M_Type);
+        return type == 1 || type == 2 || type == 11;
+    }
+    return false;
 }
 
 // Reads a file with modules from the disc. The first of them is at m_loaded then.
@@ -196,6 +214,43 @@ uint16_t System::loadFile(const char* name, unsigned from) {
     return e;
 }
 
+// Clears the data of a module, and puts in what it has for the start.
+uint16_t System::initialize(uint32_t module, uint32_t base, uint32_t total) {
+    const uint32_t size = Guest::get32(module + M_Size);
+    for (uint32_t i = 0; i < total; i += 2) Guest::put16(base + i, 0);
+
+    // Initialized data: where it goes, how much, the bytes.
+    const uint32_t init = Guest::get32(module + M_Init);
+    if (init) {
+        if (init > size - 8) return error::BadModuleHeader;
+        const uint32_t to = Guest::get32(module + init), count = Guest::get32(module + init + 4);
+        if (count > size - init - 8 || to > total || count > total - to) return error::BadModuleHeader;
+        for (uint32_t i = 0; i < count; i++) Guest::put8(base + to + i, Guest::get8(module + init + 8 + i));
+    }
+    // Pointers in it: first the ones into the module, then the ones into the
+    // data area. Each group has the upper half of its offsets, a count, and the
+    // lower halves; a long zero ends a table.
+    uint32_t refs = Guest::get32(module + M_Refs);
+    if (refs) {
+        for (int table = 0; table < 2; table++) {
+            const uint32_t add = table ? base : module;
+            while (true) {
+                if (refs > size - 4) return error::BadModuleHeader;
+                const uint32_t high = Guest::get16(module + refs), count = Guest::get16(module + refs + 2);
+                refs += 4;
+                if (high == 0 && count == 0) break;
+                for (uint32_t i = 0; i < count; i++, refs += 2) {
+                    if (refs > size - 2) return error::BadModuleHeader;
+                    const uint32_t at = (high << 16) | Guest::get16(module + refs);
+                    if (at > total - 4 || (at & 1)) return error::BadModuleHeader;
+                    Guest::put32(base + at, Guest::get32(base + at) + add);
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 // Fills in a process that is to run a module. It is linked by that. The parameters are in m_parameters.
 uint16_t System::start(Process& p, uint32_t module, uint32_t extra, uint32_t length) {
     auto be16 = [](uint32_t at) { return Guest::get16(at); };
@@ -209,37 +264,7 @@ uint16_t System::start(Process& p, uint32_t module, uint32_t extra, uint32_t len
     const uint32_t total = (data + stack + extra + length + 256 + 15) & ~15;
     const uint32_t base = allocate(total, p.id);
     if (!base) return error::MemoryFull;
-    for (uint32_t i = 0; i < total; i += 2) Guest::put16(base + i, 0);
-
-    // Initialized data: where it goes, how much, the bytes.
-    const uint32_t init = be32(module + M_Init);
-    if (init) {
-        if (init > size - 8) return error::BadModuleHeader;
-        const uint32_t to = be32(module + init), count = be32(module + init + 4);
-        if (count > size - init - 8 || to > total || count > total - to) return error::BadModuleHeader;
-        for (uint32_t i = 0; i < count; i++) Guest::put8(base + to + i, Guest::get8(module + init + 8 + i));
-    }
-    // Pointers in it: first the ones into the module, then the ones into the
-    // data area. Each group has the upper half of its offsets, a count, and the
-    // lower halves; a long zero ends a table.
-    uint32_t refs = be32(module + M_Refs);
-    if (refs) {
-        for (int table = 0; table < 2; table++) {
-            const uint32_t add = table ? base : module;
-            while (true) {
-                if (refs > size - 4) return error::BadModuleHeader;
-                const uint32_t high = be16(module + refs), count = be16(module + refs + 2);
-                refs += 4;
-                if (high == 0 && count == 0) break;
-                for (uint32_t i = 0; i < count; i++, refs += 2) {
-                    if (refs > size - 2) return error::BadModuleHeader;
-                    const uint32_t at = (high << 16) | be16(module + refs);
-                    if (at > total - 4 || (at & 1)) return error::BadModuleHeader;
-                    Guest::put32(base + at, Guest::get32(base + at) + add);
-                }
-            }
-        }
-    }
+    if (const Error e = initialize(module, base, total)) return e;
 
     const uint32_t top = base + total, text = (top - length) & ~1;
     for (uint32_t i = 0; i < length; i++) Guest::put8(text + i, m_parameters[i]);
@@ -336,6 +361,7 @@ void System::clear(Process& p) {
         m_output.map = nullptr;
         m_platform.silence();
     }
+    unlinkTraps(p);
     if (m_lineOwner == p.id) m_lineSignal = 0;
     for (auto& l : m_alarms) {
         if (l.owner == p.id) l.owner = 0;
@@ -386,6 +412,7 @@ uint16_t System::chain() {
         if (m_self.path[i] != c_closed) close(m_self.path[i]);
         m_self.path[i] = c_closed;
     }
+    unlinkTraps(m_self);
     releaseAll(m_self.id);
     const uint32_t before = m_self.module;
     m_self.module = 0;

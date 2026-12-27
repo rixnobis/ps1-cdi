@@ -9,7 +9,7 @@ HEADERS = $(wildcard *.hh ../m68k/*.hh ../os/*.hh)
 # Translated code has 32-bit addresses in it. Works without a 32-bit libstdc++.
 CC32 = gcc -m32 -no-pie -nostdinc++ -fno-threadsafe-statics -x c++
 
-all: $(OUT)/vectors $(OUT)/run $(OUT)/jit $(OUT)/runjit
+all: $(OUT)/vectors $(OUT)/run $(OUT)/jit $(OUT)/runjit $(OUT)/real
 
 $(OUT)/vectors: vectors.cpp $(CORE) $(HEADERS)
 	@mkdir -p $(OUT)
@@ -24,7 +24,12 @@ $(OUT)/runjit: run.cpp $(CORE) $(JIT) $(OS) $(HEADERS)
 	@mkdir -p $(OUT)
 	$(CC32) $(CXXFLAGS) -DM68K_JIT -o $@ run.cpp $(CORE) $(JIT) $(OS)
 
+$(OUT)/real: real.cpp ../os/real.cpp ../os/real.hh
+	@mkdir -p $(OUT)
+	$(CXX) $(CXXFLAGS) -o $@ real.cpp ../os/real.cpp
+
 check: all
+	$(OUT)/real
 	$(OUT)/vectors $(VECTORS)/v1/*.json.bin
 	$(OUT)/jit vectors $(VECTORS)/v1/*.json.bin
 	$(OUT)/jit fuzz 1 20000

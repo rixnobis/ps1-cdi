@@ -389,6 +389,9 @@ void MainScene::frame() {
         const uint32_t began = scanlines();
         s_renderer.begin();
         s_system.field(s_renderer);
+#ifdef M68K_JIT
+        m68k::jit::sweep();
+#endif
         s_renderer.end();
         const uint32_t drew = scanlines() - began;
         // The program can have the time of the waiting in the next field.
