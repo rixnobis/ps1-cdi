@@ -31,7 +31,7 @@ How fast the program's own code runs, on a SCPH-1001, over the controller test's
 
 How many of those a real player does in a second is not measured here.
 
-Not there yet: run-length, DYUV, RGB and 4-bit pictures, mattes, mosaics, the drawing calls (`SS_DM`, `SS_DR`), the
+Not there yet: run-length (`ps1/runlength.s` unpacks the lines, nothing calls it), DYUV, RGB and 4-bit pictures, mattes, mosaics, the drawing calls (`SS_DM`, `SS_DR`), the
 graphics cursor, sound, anything from a disc, signals, trap handler modules, and the timing of
 the player's CPU. No commercial title runs, and none may ever.
 
@@ -59,6 +59,7 @@ ps1-cdi/host/out/run -v ps1-cdi/tests/hello.mod
   what it can't do: divisions, decimal arithmetic, `ADDX` and `SUBX`, `ROXL` and `ROXR`, and some rare ones.
 - `os/`: modules, memory, paths and system calls.
 - `ps1/`: the PlayStation program.
+- `tests/`: a program module, and `runlength`, which checks and measures the run-length code on the console.
 - `host/`: the PC program, and `vectors`, which runs the user-mode half of
   [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000): 158659 instructions, and all of them end with the
   right registers, memory and flags. `jit` does the same with the translator, on a small interpreter for the console's
