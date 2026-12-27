@@ -57,6 +57,8 @@ extern bool (*g_mayTranslate)();
 
 struct Stats {
     uint32_t blocks, words, resets, links;
+    uint32_t full;      // resets because there was no room for more
+    uint32_t repeated;  // blocks at addresses that had one before, roughly, with STATS
     uint32_t steps;  // instructions that went through the interpreter
     uint32_t exits;  // returns from translated code
 #ifdef STATS

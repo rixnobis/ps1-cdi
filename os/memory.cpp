@@ -31,7 +31,7 @@ namespace cdi {
 // First fit over a sorted list that covers all of guest memory.
 
 void System::resetMemory() {
-    m_blocks[0] = {Guest::low, Guest::size, false};
+    m_blocks[0] = {Guest::low + Guest::c_guard, Guest::size - 2 * Guest::c_guard, false};
     m_blockCount = 1;
 }
 

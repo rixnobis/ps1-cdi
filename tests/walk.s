@@ -258,6 +258,20 @@ loop:   move.l  (event,%a6),%d0
         add.l   (front,%a6),%d1
         move.l  %d1,(%a3)+
         movea.l %d1,%a1
+        .ifdef  FRAMES                  | figures as code, one routine for each frame
+        move.w  (count,%a6),%d0
+        add.w   %d3,%d0
+        and.w   #FRAMES - 1,%d0
+        lsl.w   #2,%d0
+        lea     (module,%pc),%a0
+        add.l   #frames - module,%a0
+        move.l  (%a0,%d0.w),%d0
+        jsr     (%a0,%d0.l)
+        addq.w  #1,%d3
+        cmp.w   #FIGURES,%d3
+        bne     5b
+        bra     loop
+        .endif
         lea     (figure,%a6),%a0
         moveq   #HIGH - 1,%d2
 7:      moveq   #WIDE - 1,%d1
@@ -332,4 +346,43 @@ tableend:
 video:  .asciz  "/vid"
 evname: .asciz  "line_event"
 name:   .asciz  "walk"
+        .balign 4
+
+| At the end, as what is behind it is out of reach.
+        .ifdef  FRAMES
+        .balign 4
+frames: .set    n, 0
+        .rept   FRAMES
+        .long   frame0 - frames + n * (frame1 - frame0)
+        .set    n, n + 1
+        .endr
+        .macro  row color
+        .set    x, 0
+        .rept   WIDE / 4
+        .if     (x + y / 2 + n * 2) % 16 < 10
+        move.l  #(\color + x) * 0x01010101,(x * 4,%a1)
+        .else
+        move.l  #(\color + x) * 0x01010101 + 0x01000100,(x * 4,%a1)
+        .endif
+        .set    x, x + 1
+        .endr
+        lea     (384,%a1),%a1
+        .endm
+        .set    n, 0
+        .rept   FRAMES
+        .if     n == 0
+frame0:
+        .endif
+        .if     n == 1
+frame1:
+        .endif
+        .set    y, 0
+        .rept   HIGH
+        row     ((y + n * 8) % 64) / 4 + 1
+        .set    y, y + 1
+        .endr
+        rts
+        .set    n, n + 1
+        .endr
+        .endif
         .balign 4

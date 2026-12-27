@@ -375,7 +375,11 @@ uint32_t liveAt(uint32_t pc) {
 
 // ---- memory for code, and how to find it
 
-constexpr uint32_t c_arenaWords = 40 * 1024;
+#if defined(DISC) && !defined(TRACK)
+constexpr uint32_t c_arenaWords = 64 * 1024;
+#else
+constexpr uint32_t c_arenaWords = 56 * 1024;  // the program is in the loader too
+#endif
 constexpr uint32_t c_blockWords = 4096;  // more than any block takes
 constexpr unsigned c_table = 1024;       // one block for each address modulo this
 struct Entry {
@@ -387,7 +391,9 @@ Entry s_table[c_table];
 uint8_t s_seen[c_table];
 uint32_t* s_free;
 uint32_t* s_first;  // the first word after the common code
-uint32_t s_enter, s_exit, s_dispatch;
+bool s_waiting;     // the memory is full, since s_since interpreted instructions
+uint32_t s_since;
+uint32_t s_enter, s_exit, s_fault, s_dispatch;
 #ifdef M68K_HOST
 uint8_t s_kinds[c_arenaWords];
 #endif
@@ -398,9 +404,28 @@ State* s_state;
 volatile uint32_t s_reason;
 
 Entry& entry(uint32_t pc) { return s_table[(pc >> 1) % c_table]; }
+
+// Two places in the program can have the same entry in the table. So every block can be
+// found by a list too: two words before each one, its address and the block before it in the
+// same list. Bit 0 of the address says that there is no translation.
+constexpr unsigned c_lists = 256;
+uint32_t* s_lists[c_lists];
+uint32_t*& list(uint32_t pc) { return s_lists[(pc >> 1 ^ pc >> 9) % c_lists]; }
+const uint32_t* listed(uint32_t pc);
 uint32_t addressOf(const volatile void* p) { return (uint32_t)(uintptr_t)p; }
 constexpr uint32_t upper(uint32_t a) { return (a + 0x8000) >> 16; }
 constexpr int16_t lower(uint32_t a) { return (int16_t)a; }
+
+const uint32_t* listed(uint32_t pc) {
+    for (const uint32_t* b = list(pc); b; b = b[1] ? s_arena + b[1] : nullptr) {
+        if ((b[0] & ~1) == pc) return b;
+    }
+    return nullptr;
+}
+bool known(uint32_t pc) {
+    const uint32_t* const b = listed(pc);
+    return b && !(b[0] & 1);
+}
 
 void flush() {
 #ifndef M68K_HOST
@@ -466,6 +491,13 @@ class Translator {
         int32_t lo, hi;
         int odd;
     } m_fact[8];
+
+    // Stores that are not in GuestBus::written yet, for each address register the first and
+    // the last place of them. Only MOVE, MOVEQ and CLR leave them open for what comes next.
+    struct Marks {
+        bool any;
+        int32_t lo, hi;
+    } m_marks[8];
 
     // Code out of the way: what a branch at `at` leads to.
     struct Cold {
@@ -608,6 +640,7 @@ class Translator {
         }
     }
     void leave(uint32_t pc, uint32_t reason, int32_t count);
+    void fault(uint32_t pc, int32_t count);
     void chain(uint32_t pc, int32_t count, bool budget);
 
     // ---- memory
@@ -653,6 +686,8 @@ class Translator {
         f.hi -= by;
         if (f.odd >= 0) f.odd ^= by & 1;
         if (f.lo < -0x4000 || f.hi > 0x4000) f.range = false;
+        m_marks[n].lo -= by;
+        m_marks[n].hi -= by;
     }
     void forget(int n) { m_fact[n] = {false, 0, 0, -1}; }
 
@@ -662,7 +697,9 @@ class Translator {
     void check(uint32_t* branch) { cold(Cold::Fault, branch, m_now->pc, m_count); }
     void load(Reg to, const Place&, int size, bool extend = false);
     void store(Reg from, const Place&, int size, bool mark = true);
-    void markWritten(const Place&);
+    void markWritten(const Place&, bool now = false);
+    void flushMarks(int n);
+    void flushMarks();
 
     Value read(uint32_t mode, int size, Reg want, bool extend = false);
     // A word, extended to a long.
@@ -733,6 +770,16 @@ void Translator::leave(uint32_t pc, uint32_t reason, int32_t count) {
     label();
 }
 
+// The same as leave(pc, 1, count), in three words, as there are so many of them.
+void Translator::fault(uint32_t pc, int32_t count) {
+    const uint32_t both = uint32_t(count) << 24 | pc;
+    emit(lui(rAt, both >> 16));
+    emit(j(s_fault));
+    raw(ori(rAt, rAt, both & 0xffff));
+    m_loading = r0;
+    label();
+}
+
 // Goes on with the block at pc.
 void Translator::chain(uint32_t pc, int32_t count, bool budget) {
     uint32_t* empty = nullptr;
@@ -745,9 +792,9 @@ void Translator::chain(uint32_t pc, int32_t count, bool budget) {
         raw(nop());
     }
     uint32_t* const site = p;
-    const Entry& e = entry(pc);
-    const bool known = e.pc == pc && e.code;
-    raw(known ? j(e.code) : j(addressOf(p + 2)));
+    const uint32_t* const b = listed(pc);
+    const bool known = b && !(b[0] & 1);
+    raw(known ? j(addressOf(b + 2)) : j(addressOf(p + 2)));
     raw(count ? addiu(rLeft, rLeft, -count) : nop());
     m_loading = r0;
     label();
@@ -836,6 +883,7 @@ void Translator::check(Place& w, int size) {
     const bool parity = size != 1 && w.odd != 0;
     Fact* const f = w.an >= 0 ? &m_fact[w.an] : nullptr;
     const bool range = !(f && f->range && w.d >= f->lo && w.d <= f->hi);
+    if (parity || range) flushMarks();
     if (parity) {
         emit(andi(rTmp, w.r, 1));
         check(branch((w.d & 1) ? beq(rTmp, r0, 0) : bne(rTmp, r0, 0)));
@@ -852,12 +900,12 @@ void Translator::check(Place& w, int size) {
     }
     if (parity) w.odd = 0;
     if (f) {
-        if (!f->range) {
+        // rLow and rSize leave out GuestBus::c_guard bytes at both ends, so this far around it is fine too.
+        if (range) {
+            const int32_t lo = w.d - int32_t(GuestBus::c_guard), hi = w.d + int32_t(GuestBus::c_guard) - 4;
+            if (!f->range || lo < f->lo) f->lo = lo;
+            if (!f->range || hi > f->hi) f->hi = hi;
             f->range = true;
-            f->lo = f->hi = w.d;
-        } else {
-            if (w.d < f->lo) f->lo = w.d;
-            if (w.d > f->hi) f->hi = w.d;
         }
         if (parity) f->odd = w.d & 1;
     }
@@ -882,7 +930,23 @@ void Translator::load(Reg to, const Place& w, int size, bool extend) {
         emit(orr(to, to, rTmp));
     }
 }
-void Translator::markWritten(const Place& w) {
+void Translator::markWritten(const Place& w, bool now) {
+    if (w.an >= 0 && !now) {
+        // Many stores through one register are near each other. The first and the last of them
+        // are in all the blocks that the ones in between are in, up to a block's size apart.
+        Marks& m = m_marks[w.an];
+        if (m.any) {
+            const int32_t lo = w.d < m.lo ? w.d : m.lo, hi = w.d > m.hi ? w.d : m.hi;
+            if (hi - lo <= int32_t(GuestBus::c_blockSize)) {
+                m.lo = lo;
+                m.hi = hi;
+                return;
+            }
+            flushMarks(w.an);
+        }
+        m = {true, w.d, w.d};
+        return;
+    }
     if (w.d) {
         emit(addiu(rTmp, w.r, w.d));
         emit(srl(rTmp, rTmp, GuestBus::c_blockShift));
@@ -891,6 +955,16 @@ void Translator::markWritten(const Place& w) {
     }
     emit(addu(rTmp, rTmp, rWritten));
     emit(sb(rWritten, -1, rTmp), 2);
+}
+void Translator::flushMarks(int n) {
+    Marks& m = m_marks[n];
+    if (!m.any) return;
+    m.any = false;
+    markWritten({a(n), m.lo, n, -1}, true);
+    if (m.hi != m.lo) markWritten({a(n), m.hi, n, -1}, true);
+}
+void Translator::flushMarks() {
+    for (int n = 0; n < 8; n++) flushMarks(n);
 }
 // Marks only where it starts. A long can reach two bytes further than that.
 void Translator::store(Reg from, const Place& w, int size, bool mark) {
@@ -1258,7 +1332,23 @@ void Translator::write(uint32_t mode, int size, Value v) {
     const int n = mode & 7;
     Place w = at(mode, size);
     check(w, size);
-    store(inRegister(v, rVal), w, size);
+    if (v.constant && size == 4 && v.c) {
+        // Half by half, as they are often zero or the same.
+        markWritten(w);
+        const uint32_t high = v.c >> 16, low = v.c & 0xffff;
+        auto half = [&](uint32_t c, int32_t d) {
+            if (c) li(rVal, c);
+            emit(sh(c ? rVal : r0, d, w.r), 1);
+        };
+        half(low, w.d + 2);
+        if (high == low) {
+            emit(sh(rVal, w.d, w.r), 1);
+        } else {
+            half(high, w.d);
+        }
+    } else {
+        store(inRegister(v, rVal), w, size);
+    }
     if ((mode >> 3) == 3) {
         const int step = size == 1 && n == 7 ? 2 : size;
         emit(addiu(a(n), a(n), step));
@@ -1812,6 +1902,7 @@ void Translator::branchOut(const Insn& i) {
             addConstant(rAt, w.r, w.d);
         }
         if (i.kind == Kind::Call || (op & 0xffc0) == 0x4e80) push(constant(i.next));
+        flushMarks();
         if (m_failed) return;
         if (i.kind == Kind::Call) return chain(i.target, m_count + 1, m_back || i.target <= i.pc);
         emit(j(s_dispatch));
@@ -1894,8 +1985,8 @@ void Translator::common() {
     emit(move(rAt, Reg::A0));
     li(rTmp, state);
     each([&](Reg r, int at) { emit(lw(r, at, rTmp)); });
-    li(rLow, GuestBus::low);
-    li(rSize, GuestBus::size);
+    li(rLow, GuestBus::low + GuestBus::c_guard);
+    li(rSize, GuestBus::size - 2 * GuestBus::c_guard);
 #ifdef M68K_HOST
     if (g_flat) {
         li(rLow, 0);
@@ -1917,6 +2008,15 @@ void Translator::common() {
     emit(nop());
     emit(jr(Reg::RA));
     raw(addiu(Reg::SP, Reg::SP, 48));
+
+    s_fault = addressOf(p);  // see fault()
+    label();
+    emit(srl(rTmp, rAt, 24));
+    emit(subu(rLeft, rLeft, rTmp));
+    emit(sll(rAt, rAt, 8));
+    emit(srl(rAt, rAt, 8));
+    emit(j(s_exit));
+    raw(addiu(rVal, r0, 1));
 
     s_dispatch = addressOf(p);  // to the block for the address in rAt
     static_assert(sizeof(Entry) == 8 && c_table == 1024);
@@ -1955,6 +2055,8 @@ uint32_t Translator::translate(uint32_t start) {
     uint32_t pc = start;
     unsigned n = 0;
     while (n < most) {
+        // There is one from here on already.
+        if (n && known(pc)) break;
         if (!okCode(pc)) {
             interpret = true;
             break;
@@ -2006,6 +2108,7 @@ uint32_t Translator::translate(uint32_t start) {
         for (int i = 0; i < 8; i++) {
             m_known[i] = 32;
             forget(i);
+            m_marks[i].any = false;
         }
         unsigned k = 0;
         for (; k < n; k++) {
@@ -2014,6 +2117,10 @@ uint32_t Translator::translate(uint32_t start) {
             m_live = live[k];
             m_ext = i.pc + 2;
             m_undos = 0;
+            // Everything else may change address registers in other ways, or leave.
+            const uint32_t group = i.op >> 12;
+            const bool move = group >= 1 && group <= 3 && (i.op >> 6 & 7) != 1;
+            if (i.kind != Kind::Plain || !(move || group == 7 || ((i.op & 0xff00) == 0x4200 && (i.op & 0x3f) >= 8))) flushMarks();
             if (i.kind == Kind::Plain) {
                 one(i);
             } else if (i.kind != Kind::Goto) {
@@ -2030,6 +2137,7 @@ uint32_t Translator::translate(uint32_t start) {
             interpret = true;
             continue;
         }
+        flushMarks();
         if (interpret) {
             leave(pc, 1, m_count);
         } else if (!jumps) {
@@ -2046,7 +2154,7 @@ uint32_t Translator::translate(uint32_t start) {
             for (const auto& u : x.undo) {
                 if (u.an >= 0) emit(addiu(a(u.an), a(u.an), u.by));
             }
-            leave(x.pc, 1, x.count);
+            fault(x.pc, x.count);
         }
         s_free = p;
         g_stats.blocks++;
@@ -2063,6 +2171,10 @@ Translator s_translator;
 uint32_t find(uint32_t pc) {
     Entry& e = entry(pc);
     if (e.pc == pc) return e.code;
+    if (const uint32_t* const b = listed(pc)) {
+        e = {pc, b[0] & 1 ? 0 : addressOf(b + 2)};
+        return e.code;
+    }
 #ifdef M68K_HOST
     const unsigned threshold = g_threshold;
 #else
@@ -2074,10 +2186,34 @@ uint32_t find(uint32_t pc) {
         seen++;
         return 0;
     }
+    if (s_free + c_blockWords > s_arena + c_arenaWords) {
+        // No room. Starting over costs as much time as interpreting this many instructions, so
+        // that comes first: a program that needs more than there is room for would only ever be
+        // translated otherwise.
+        constexpr uint32_t c_patience = 250000;
+        if (!s_waiting) {
+            s_waiting = true;
+            s_since = g_stats.steps;
+        }
+        if (g_stats.steps - s_since < c_patience) return 0;
+        reset(*s_state);
+        g_stats.full++;
+    }
     if (g_mayTranslate && !g_mayTranslate()) return 0;
-    if (s_free + c_blockWords > s_arena + c_arenaWords) reset(*s_state);
+    uint32_t* const block = s_free;
+    s_free += 2;
     e.code = s_translator.translate(pc);
     e.pc = pc;
+    uint32_t*& before = list(pc);
+    block[0] = pc | !e.code;
+    block[1] = before ? before - s_arena : 0;
+    before = block;
+#ifdef STATS
+    static uint32_t s_ever[256];  // one bit for each address that had a block, roughly
+    const uint32_t h = (pc >> 1) * 0x9e3779b1u >> 19;
+    if (s_ever[h >> 5] >> (h & 31) & 1) g_stats.repeated++;
+    s_ever[h >> 5] |= 1u << (h & 31);
+#endif
     if (e.code) flush();
     return e.code;
 }
@@ -2109,6 +2245,8 @@ void reset(State& s) {
     s_state = &s;
     for (auto& e : s_table) e = {0xffffffff, 0};
     for (auto& e : s_seen) e = 0;
+    for (auto& l : s_lists) l = nullptr;
+    s_waiting = false;
     s_translator.common();
     g_stats.resets++;
     flush();

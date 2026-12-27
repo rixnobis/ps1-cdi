@@ -55,6 +55,10 @@ The fox is 384 by 280 pixels in 25863 bytes, and all of the visible 240 lines ar
 moves. With everything else that takes up to 255 of the 263 scanlines of a field, so it is 60 steps per second, and not
 much more would fit. A picture with longer runs is much quicker, about three times for the controller test's background.
 
+`tests/walk.s` is what a game with a side view asks for: a wall twice as wide as the screen moves by two pixels, and the program
+takes four figures of 48x64 pixels away and draws them again, pixel by pixel. That is 20 steps per second on the same console, and
+40 with the figures as code (`walkcode`), one long row of stores for each picture of them.
+
 ![Northern lights over a lake](docs/aurora-scph1001.png)
 
 *`tests/aurora.s`, a DYUV picture that stays packed in memory. Unpacking its 240 lines takes the console 54 milliseconds,

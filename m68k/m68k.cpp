@@ -967,6 +967,7 @@ uint32_t GuestBus::low, GuestBus::size;
 uint8_t GuestBus::written[GuestBus::c_blocks];
 #ifdef M68K_HOST
 uint8_t* GuestBus::base;
+bool GuestBus::guardUsed;
 template Stop run<FlatBus>(State&, int32_t);
 uint8_t FlatBus::memory[1 << 24];
 #endif

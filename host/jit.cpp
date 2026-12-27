@@ -400,8 +400,8 @@ bool fuzz(uint32_t seed, unsigned* self) {
     static uint8_t original[sizeof(s_memory[0])];
     memcpy(original, s_memory[0] + c_code, end - c_code);
 
-    GuestBus::low = c_low;
-    GuestBus::size = c_size;
+    GuestBus::low = c_low - GuestBus::c_guard;
+    GuestBus::size = c_size + 2 * GuestBus::c_guard;
     GuestBus::base = s_memory[1];
     jit::g_threshold = rnd() % 3;
     jit::g_maxInstructions = rnd() % 3 ? 64 : 1 + rnd() % 8;
@@ -409,15 +409,26 @@ bool fuzz(uint32_t seed, unsigned* self) {
     for (int turn = 0; turn < 40; turn++) {
         const int32_t budget = 1 + rnd() % 120;
         GuestBus::base = s_memory[1];
+        static uint8_t before[sizeof(s_memory[0])];
+        memcpy(before, s_memory[1], sizeof(before));
         const Stop b = jit::run(s[1], budget);
         const int32_t done = executed(s[1], budget);
         s_done += done;
         GuestBus::base = s_memory[0];
+        uint32_t unmarked = 0;
+        for (uint32_t i = GuestBus::low; i < GuestBus::low + GuestBus::size; i++) {
+            if (before[i] != s_memory[1][i] && !GuestBus::changed(i & ~1, (i & ~1) + 1)) unmarked = i;
+        }
         memset(GuestBus::written, 0, sizeof(GuestBus::written));
         Stop a = Stop::Budget;
+        GuestBus::guardUsed = false;
         if (done) a = run<GuestBus>(s[0], done);
         if (memcmp(s_memory[0] + c_code, original, end - c_code)) {
             // A program that writes over itself says nothing.
+            ++*self;
+            return true;
+        }
+        if (GuestBus::guardUsed) {
             ++*self;
             return true;
         }
@@ -431,6 +442,7 @@ bool fuzz(uint32_t seed, unsigned* self) {
         };
         // The interpreter finds a bad jump at the jump, the translator after it.
         const bool jump = (b == Stop::BadJump || b == Stop::OddAddress) && s[1].pc == s[1].address;
+        differ("a store without its mark, at", unmarked, 0);
         if (!jump) differ("stop", (uint32_t)b, (uint32_t)a);
         if (jump) return true;
         if (b == Stop::Budget && a != b && s[0].pc == s[0].address && s[1].pc == s[0].pc) return true;

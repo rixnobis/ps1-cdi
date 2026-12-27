@@ -254,6 +254,7 @@ void speed() {
     ramsyscall_printf(", %u interpreted, %u new blocks of %u\n  interpreted:", t.steps - s_steps, t.blocks - s_blocks, t.blocks);
     s_steps = t.steps;
     s_blocks = t.blocks;
+    ramsyscall_printf(" %u words, buffer full %u times, %u blocks again:", t.words, t.full, t.repeated);
     for (int n = 0; n < 6; n++) {
         unsigned best = 0;
         for (unsigned i = 1; i < 1024; i++) {
@@ -352,7 +353,13 @@ void MainScene::frame() {
         }
         do {
             // Interpreted code is slow, so look at the time more often then.
+#ifdef M68K_JIT
+            const uint32_t steps = m68k::jit::g_stats.steps;
+#endif
             status = s_system.run(s_refused ? 300 : 2000);
+#ifdef M68K_JIT
+            if (m68k::jit::g_stats.steps - steps > 100) s_refused = true;
+#endif
         } while (status == cdi::System::Status::Running && scanlines() - start < most);
 #ifdef STATS
         const uint32_t took = scanlines() - start, count = s_system.instructions() - before;

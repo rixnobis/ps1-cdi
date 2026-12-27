@@ -57,7 +57,18 @@ struct GuestBus {
         return false;
     }
 
+    // This many bytes at both ends are not for programs. Translated code doesn't touch them, so
+    // that one check of an address is good for the ones around it.
+    static constexpr uint32_t c_guard = 1024;
+#ifdef M68K_HOST
+    static bool guardUsed;  // for the checks of the translator, which can't be right then
+    static bool ok(uint32_t address) {
+        if (address - low < size && address - low - c_guard >= size - 2 * c_guard) guardUsed = true;
+        return address - low < size;
+    }
+#else
     static bool ok(uint32_t address) { return address - low < size; }
+#endif
     static uint8_t* host(uint32_t address) { return base + address; }
 
     static uint32_t get8(uint32_t a) { return base[a ^ 1]; }
