@@ -296,12 +296,18 @@ void System::field(Display::Sink& sink) {
         if (p.x > 767) p.x = 767;
         if (p.y > 559) p.y = 559;
     }
-    if (shown() && m_display.run(m_lines, 384, sink)) {
-        m_event = true;
-        if (m_lineSignal && m_lineCount-- == 0) {
-            send(m_lineSignal, m_lineOwner);
-            m_lineSignal = 0;
-        }
+    if (shown() && m_display.run(m_lines, 384, sink)) lineReached();
+}
+
+void System::missedField() {
+    if (shown() && m_display.signaled()) lineReached();
+}
+
+void System::lineReached() {
+    m_event = true;
+    if (m_lineSignal && m_lineCount-- == 0) {
+        send(m_lineSignal, m_lineOwner);
+        m_lineSignal = 0;
     }
 }
 

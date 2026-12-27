@@ -66,37 +66,40 @@ uint16_t System::startPlay(Path& p) {
     m_play.path = &p;
     m_play.control = block;
     m_play.owner = m_self.id;
-    m_play.sector = p.start + n + p.foreign;
+    m_play.sector = m_play.first = p.start + n + p.foreign;
+    m_play.began = m_platform.ticks();
     p.foreign = 0;
     if (m_trace) {
         Line<160> line;
         line.text("  sector ").hex(m_play.sector).text(", signal ").dec(Guest::get16(block + PCB_Sig)).text(", records ").dec(Guest::get32(block + PCB_Rec));
         line.text(", channels ").hex(Guest::get32(block + PCB_Chan)).text(", to the ear ").hex(Guest::get16(block + PCB_AChan));
         line.text(", video ").hex(Guest::get32(block + PCB_Video)).text(", audio ").hex(Guest::get32(block + PCB_Audio));
-        m_platform.note(line.text(", data ").hex(Guest::get32(block + PCB_Data)).c_str());
+        note(line.text(", data ").hex(Guest::get32(block + PCB_Data)).c_str());
     }
     return 0;
 }
 
-// Takes the sectors that the drive has by now.
-void System::play() {
-    while (m_play.path && !m_play.paused) {
-        if (m_size && m_play.sector >= m_size) {
-            endPlay(error::ReadError);
-            break;
-        }
-        const uint8_t* s = sector(m_play.sector, true);
-        if (!s) {
-            if (m_platform.driveFailed()) {
-                m_streaming = false;
-                endPlay(error::ReadError);
-            }
-            break;
-        }
-        playSector(s);
-        pass();
-        m_play.sector++;
+// Takes a sector, if the drive has one by now. Only one, as the program needs time between two of them
+// to empty its buffers.
+bool System::play() {
+    if (!m_play.path || m_play.paused) return false;
+    if (m_size && m_play.sector >= m_size) {
+        endPlay(error::ReadError, 0, "the disc is at its end");
+        return false;
     }
+    const uint8_t* s = sector(m_play.sector, true);
+    if (!s) {
+        if (m_platform.driveFailed()) {
+            m_streaming = false;
+            endPlay(error::ReadError, 0, "the drive gives no more sectors");
+            m_platform.driveTrouble();
+        }
+        return false;
+    }
+    playSector(s);
+    pass();
+    m_play.sector++;
+    return true;
 }
 
 // One sector, with its header.
@@ -151,8 +154,12 @@ bool System::store(const uint8_t* s, uint32_t channel, uint32_t submode) {
     const uint32_t b = Guest::get32(list + channel * 4);
     if (!b) return true;
     if ((b & 1) || !range(b, PCL_Size)) return endPlay(error::IllegalParameter), false;
-    // The book has no name for this error.
-    if (Guest::get8(b + PCL_Ctrl) & 1) return endPlay(error::ReadError), false;
+    // An overrun ends it, as the book says, but that has no name for the error.
+    if (Guest::get8(b + PCL_Ctrl) & 1) {
+        Line<100> why;
+        why.text("the buffer at ").hex(b).text(" is still full, kind ").hex(submode, 2).text(" channel ").dec(channel);
+        return endPlay(error::ReadError, 0, why.c_str()), false;
+    }
 
     const uint32_t size = !(submode & c_form2) ? 2048 : audio ? 2304 : 2324;
     const uint32_t to = Guest::get32(b + PCL_Buf);
@@ -172,14 +179,20 @@ bool System::store(const uint8_t* s, uint32_t channel, uint32_t submode) {
     return true;
 }
 
-void System::endPlay(uint16_t e, uint32_t submode) {
+void System::endPlay(uint16_t e, uint32_t submode, const char* why) {
     const uint32_t at = m_play.control;
     m_play.path = nullptr;
     Guest::put16(at + PCB_Stat, submode | c_finished | (e ? c_failed : 0));
     send(Guest::get16(at + PCB_Sig), m_play.owner);
-    if (e) {
-        Guest::put16(at + PCB_Sig, e);
-        if (m_trace) m_platform.note(Line<48>().text("  the play ended with error ").dec(e).c_str());
+    if (e) Guest::put16(at + PCB_Sig, e);
+    if (m_trace || (e && e != error::Aborted)) {
+        const uint32_t took = m_platform.ticks() - m_play.began;
+        Line<200> line;
+        line.text("  the play ends at sector ").hex(m_play.sector).text(", after ").dec(m_play.sector - m_play.first).text(" in ");
+        line.dec(took / 100).put('.').dec(took / 10 % 10).dec(took % 10).text(" s");
+        if (e) line.text(", error ").dec(e);
+        if (why) line.text(": ").text(why);
+        note(line.c_str());
     }
 }
 

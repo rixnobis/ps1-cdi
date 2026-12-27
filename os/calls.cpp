@@ -84,7 +84,7 @@ const CallInfo c_calls[] = {
     {0x80, "I$Attach", "d0b a0s"},
     {0x81, "I$Detach", "a2"},
     {0x82, "I$Dup", "d0w"},
-    {0x83, "I$Create", "d0b d1w a0s"},
+    {0x83, "I$Create", "d0b d1w d2 a0s"},
     {0x84, "I$Open", "d0b a0s"},
     {0x85, "I$MakDir", "d0b d1w a0s"},
     {0x86, "I$ChgDir", "d0b a0s"},
@@ -105,7 +105,7 @@ const struct {
 } c_stats[] = {
     {0x00, "SS_Opt"},   {0x01, "SS_Ready"}, {0x02, "SS_Size"},  {0x03, "SS_Reset"}, {0x05, "SS_Pos"},
     {0x06, "SS_EOF"},   {0x0e, "SS_DevNm"}, {0x0f, "SS_FD"},    {0x1a, "SS_SSig"},  {0x1b, "SS_Relea"},
-    {0x1c, "SS_Attr"},  {0x20, "SS_FDInf"}, {0x2c, "SS_Path"},  {0x2d, "SS_Play"},  {0x2e, "SS_Header"},
+    {0x1c, "SS_Attr"},  {0x20, "SS_FDInf"}, {0x43, "SS_Free"}, {0x2c, "SS_Path"},  {0x2d, "SS_Play"},  {0x2e, "SS_Header"},
     {0x2f, "SS_Raw"},   {0x30, "SS_Seek"},  {0x31, "SS_Abort"}, {0x34, "SS_Eject"}, {0x35, "SS_Mount"}, {0x38, "SS_Disable"}, {0x39, "SS_Enable"},
     {0x32, "SS_CDDA"},  {0x33, "SS_Pause"}, {0x36, "SS_Stop"},  {0x37, "SS_Cont"},  {0x3a, "SS_ReadToc"},
     {0x3b, "SS_SM"},    {0x3c, "SS_SD"}, {0x3d, "SS_SC"},    {0x51, "SS_DM"},    {0x52, "SS_GC"},    {0x53, "SS_RG"},

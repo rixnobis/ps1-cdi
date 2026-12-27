@@ -108,6 +108,8 @@ struct Display {
 
     // Runs the program for a field. Returns whether it asked for a video interrupt.
     bool run(int lines, int width, Sink&);
+    // The same for the last field.
+    bool signaled() const { return m_signaled; }
 
   private:
     void execute(int plane, uint32_t instruction);

@@ -66,6 +66,9 @@ void System::reset() {
     for (auto& f : m_modules) f.at = 0;
     m_boot.kind = Kind::Closed;
     for (auto& w : m_without) w.name = nullptr;
+    for (auto& s : m_seen) s = {};
+    m_hidden = m_seenCount = m_told = 0;
+    m_quiet = false;
     m_platform.attenuation(0x00ff00ff);
     m_lineSignal = 0;
     for (auto& l : m_alarms) l.owner = 0;
@@ -84,7 +87,7 @@ void System::stop(const char* what) {
     m_stopped = true;
     Line<160> line;
     line.text("Stopped: ").text(what);
-    m_platform.note(line.c_str());
+    note(line.c_str());
     if (m_without[0].name) {
         Line<200> all;
         all.text("Left out before:");
@@ -93,24 +96,67 @@ void System::stop(const char* what) {
             all.put(' ').text(w.name);
             if (w.function != 0xffff) all.put('.').dec(w.function);
         }
-        m_platform.note(all.c_str());
+        note(all.c_str());
     }
     line = {};
     line.text("  pc ").hex(m_cpu.at);
     if (m_cpu.at - m_self.module < Guest::size) line.text(" (module + ").hex(m_cpu.at - m_self.module).text(")");
     line.text(", opcode ").hex(m_cpu.op, 4);
-    m_platform.note(line.c_str());
+    note(line.c_str());
     for (int half = 0; half < 4; half++) {
         line = {};
         line.text(half < 2 ? "  d" : "  a").dec((half & 1) * 4);
         const uint32_t* r = (half < 2 ? m_cpu.d : m_cpu.a) + (half & 1) * 4;
         for (int i = 0; i < 4; i++) line.put(' ').hex(r[i], 8);
-        m_platform.note(line.c_str());
+        note(line.c_str());
     }
+}
+
+void System::note(const char* text) {
+    if (m_hidden) {
+        const uint32_t count = m_hidden;
+        m_hidden = 0;
+        m_platform.note(Line<48>().text("  ").dec(count).text(" more like some of the last ones").c_str());
+    }
+    m_platform.note(text);
+}
+
+// A number for a call with its arguments.
+uint32_t System::signature(uint16_t code) const {
+    const auto mix = [](uint32_t h, uint32_t v) { return (h ^ v) * 0x01000193 ^ h >> 15; };
+    uint32_t h = mix(0x811c9dc5, code);
+    const CallInfo* info = callInfo(code);
+    if (!info) return h;
+    // What is in the other registers doesn't matter to these.
+    const uint32_t group = m_cpu.d[1] & 0xffff;
+    const bool few = (code == call::SetStt || code == call::GetStt) && (group == stat::DC || group == stat::PT);
+    for (const char* p = info->inputs; *p;) {
+        if (few && (*p == 'a' || p[1] > '4') && (m_cpu.d[2] & 0xffff) > 14) break;
+        uint32_t v = (*p == 'a' ? m_cpu.a : m_cpu.d)[p[1] - '0'];
+        p += 2;
+        if (*p == 'b') v &= 0xff;
+        if (*p == 'w' || *p == 'c') v &= 0xffff;
+        while (*p && *p++ != ' ') {}
+        h = mix(h, v);
+    }
+    return h;
 }
 
 // What a call has changed, if anything.
 void System::describeResult(uint16_t e) {
+    uint32_t h = e + 1;
+    for (int i = 0; i < 16; i++) {
+        const uint32_t now = i < 8 ? m_cpu.d[i] : m_cpu.a[i - 8];
+        if (now != m_before[i]) h = (h ^ now ^ i << 28) * 0x01000193 ^ h >> 15;
+    }
+    const uint32_t last = m_same->result;
+    m_same->result = h;
+    if (m_quiet && last == h) return;
+    if (m_quiet) {  // another answer than before
+        if (m_hidden) m_hidden--;
+        const CallInfo* info = callInfo(m_self.call);
+        note(Line<64>().hex(m_self.call, 2).put(' ').text(info ? info->name : "?").text(" as before").c_str());
+    }
     Line<120> line;
     line.text("  ->");
     if (e == c_carry) {
@@ -127,7 +173,7 @@ void System::describeResult(uint16_t e) {
         line.put(' ').put(i < 8 ? 'd' : 'a').dec(i & 7).put('=').hex(now);
         any = true;
     }
-    if (any) m_platform.note(line.c_str());
+    if (any) note(line.c_str());
 }
 
 uint16_t System::without(const char* name, uint32_t function) {
@@ -136,7 +182,7 @@ uint16_t System::without(const char* name, uint32_t function) {
         if (w.name) continue;
         w = {name, function};
         describe(m_self.call);
-        m_platform.note("goes on without this");
+        note("goes on without this");
         break;
     }
     return 0;
@@ -148,9 +194,11 @@ void System::describe(uint16_t code) {
     const CallInfo* info = callInfo(code);
     if (!info) {
         line.hex(code, 2).text(" is no call that is known");
-        m_platform.note(line.c_str());
+        note(line.c_str());
         return;
     }
+    const uint32_t now = m_platform.ticks();
+    line.dec(now / 100).put('.').dec(now / 10 % 10).dec(now % 10).put(' ');
     line.hex(code, 2).put(' ').text(info->name).put('(');
     const char* p = info->inputs;
     while (*p) {
@@ -191,7 +239,7 @@ void System::describe(uint16_t code) {
         }
     }
     line.put(')');
-    m_platform.note(line.c_str());
+    note(line.c_str());
 }
 
 // A system call takes about as long as this many instructions. An estimate, so
@@ -201,9 +249,23 @@ constexpr int32_t c_callCost = 10;
 System::Status System::run(int32_t instructions) {
     if (m_exited) return Status::Exited;
     if (m_stopped) return Status::Stopped;
-    ring();
-    play();
-    playMap();
+    // In pieces, each with a sector at most.
+    constexpr int32_t c_piece = 2000;
+    while (true) {
+        ring();
+        const bool took = play();
+        playMap();
+        int32_t left = instructions < c_piece ? instructions : c_piece;
+        instructions -= left;
+        const Status status = step(left);
+        instructions += left;
+        if (status == Status::Running && instructions > 0) continue;
+        if (status == Status::Waiting && took) continue;
+        return status;
+    }
+}
+
+System::Status System::step(int32_t& instructions) {
     if (m_self.wait == Wait::Until) {
         const int32_t left = m_self.forever ? 0 : m_self.until - m_platform.ticks();
         if (!signaled() && (m_self.forever || left > 0)) return Status::Waiting;
@@ -221,12 +283,12 @@ System::Status System::run(int32_t instructions) {
         if (e) {
             m_stopped = true;
             if (e == error::ReadError) m_platform.driveTrouble();
-            m_platform.note(e == error::WrongType        ? "There is no CD-i track on this disc."
+            note(e == error::WrongType        ? "There is no CD-i track on this disc."
                             : m_mount == Mount::Search   ? "This disc has no CDI.IMG."
                             : m_mount != Mount::Done     ? "The disc can't be read."
                             : e == error::PathNotFound   ? "The program is not on the disc."
                                                          : "The program can't be started.");
-            m_platform.note(Line<32>().text("error ").dec(e).c_str());
+            note(Line<32>().text("error ").dec(e).c_str());
             return Status::Stopped;
         }
         m_self.wait = Wait::Nothing;
@@ -254,7 +316,7 @@ System::Status System::run(int32_t instructions) {
                 Line<80> line;
                 line.text("reads address ").hex(m_cpu.low - 1).text(" at ").hex(m_cpu.at);
                 if (m_cpu.at - m_self.module < Guest::size) line.text(" (module + ").hex(m_cpu.at - m_self.module).text(")");
-                m_platform.note(line.text(", gets zero").c_str());
+                note(line.text(", gets zero").c_str());
             }
             m_cpu.low = 0;
         }
@@ -279,7 +341,25 @@ System::Status System::run(int32_t instructions) {
         m_cpu.pc += 2;
         m_calls++;
         if (m_trace) {
-            describe(code);
+            const uint32_t h = signature(code);
+            m_same = m_seen;
+            m_quiet = false;
+            for (auto& s : m_seen) {
+                if (s.used && s.call == h) {
+                    m_quiet = true;
+                    m_same = &s;
+                    break;
+                }
+                if (s.used < m_same->used) m_same = &s;
+            }
+            if (m_quiet) {
+                m_hidden++;
+            } else {
+                describe(code);
+                m_same->call = h;
+                m_same->result = 0;
+            }
+            m_same->used = ++m_seenCount;
             for (int i = 0; i < 8; i++) {
                 m_before[i] = m_cpu.d[i];
                 m_before[i + 8] = m_cpu.a[i];
@@ -392,7 +472,7 @@ uint16_t System::dispatch(uint16_t code) {
         case call::STrap:
             return without("F$STrap");
         case call::PErr:
-            m_platform.note(Line<48>().text("The program reports error ").dec((d[1] & 0xffff) >> 8).put(':').dec(d[1] & 255).c_str());
+            note(Line<48>().text("The program reports error ").dec((d[1] & 0xffff) >> 8).put(':').dec(d[1] & 255).c_str());
             return 0;
         case call::SetPriority:
         case call::SetTime:
@@ -494,7 +574,9 @@ void System::send(uint16_t signal, uint16_t to) {
     if (!signal) return;  // in the blocks of the drivers that is none
     Process* const p = process(to);
     if (!p) return;
-    if (m_trace) m_platform.note(Line<32>().text("signal ").dec(signal).c_str());
+    // The one for each field is told once.
+    if (m_trace && !(signal == m_lineSignal && signal == m_told)) note(Line<32>().text("signal ").dec(signal).c_str());
+    if (signal == m_lineSignal) m_told = signal;
     if (signal == 1) {
         p->awake = true;
         return;

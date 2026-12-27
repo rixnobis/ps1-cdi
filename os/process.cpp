@@ -71,7 +71,7 @@ uint16_t System::addModules(uint32_t at, uint32_t size) {
             if (m_trace) {
                 Line<120> line;
                 line.text("  module ").text(named ? name : "?").text(" at ").hex(module).text(", type ").hex(type, 4);
-                m_platform.note(line.text(", size ").hex(Guest::get32(module + M_Size)).c_str());
+                note(line.text(", size ").hex(Guest::get32(module + M_Size)).c_str());
             }
             const uint32_t other = named ? findModule(name, type) : 0;
             if (other) {
@@ -81,7 +81,7 @@ uint16_t System::addModules(uint32_t at, uint32_t size) {
                 } else {
                     hidden |= 1u << count;
                 }
-                if (m_trace) m_platform.note(newer ? "  a newer one of this name" : "  the one of this name that is there already stays");
+                if (m_trace) note(newer ? "  a newer one of this name" : "  the one of this name that is there already stays");
             }
             end += (Guest::get32(module + M_Size) + 1) & ~1;
         } while (++count < 32 && end < size && !check(at + end, size - end));
@@ -91,7 +91,7 @@ uint16_t System::addModules(uint32_t at, uint32_t size) {
             line.text("  then ").hex(size - end).text(" bytes, error ").dec(check(at + end, size - end));
             line.text(": ");
             for (uint32_t i = 0; i < 4 && i < size - end; i++) line.hex(Guest::get8(at + end + i), 2);
-            m_platform.note(line.c_str());
+            note(line.c_str());
         }
 #ifdef M68K_JIT
         m68k::jit::reset(m_cpu);  // there may have been other code in that place
@@ -373,7 +373,7 @@ void System::exit(uint16_t status) {
     m_cpu.d[0] = id;
     m_cpu.d[1] = status;
     m_cpu.c = 0;
-    if (m_trace) m_platform.note(Line<48>().text("process ").dec(id).text(" is gone, back in ").dec(m_self.id).c_str());
+    if (m_trace) note(Line<48>().text("process ").dec(id).text(" is gone, back in ").dec(m_self.id).c_str());
 }
 
 uint16_t System::chain() {

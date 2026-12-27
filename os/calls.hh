@@ -105,6 +105,8 @@ enum : uint16_t {
     EndOfFile = 0x06,
     DevNm = 0x0e,
     FD = 0x0f,
+    FDInf = 0x20,
+    Free = 0x43,
     Attr = 0x1c,
     Play = 0x2d,
     Seek = 0x30,
@@ -144,6 +146,7 @@ enum : uint16_t {
     NoAccess = 214,
     BadProcess = 224,
     ReadError = 244,
+    WriteError = 245,
     WrongType = 249,
     DeviceBusy = 250,
     // Of the file managers for video and sound.

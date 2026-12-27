@@ -25,5 +25,5 @@ fox.mod: fox.rl7
 fox.rl7: fox.py
 	python3 fox.py .
 
-all: hello.mod fox.mod files.mod play.mod song.mod maps.mod pair.mod pairdata.mod pairsame.mod pairnew.mod calls.mod foxdisc.mod family.mod white.mod aurora.mod scenes.mod iris.mod
+all: hello.mod fox.mod files.mod play.mod song.mod maps.mod ring.mod pair.mod pairdata.mod pairsame.mod pairnew.mod calls.mod foxdisc.mod family.mod white.mod aurora.mod scenes.mod iris.mod
 .PHONY: all

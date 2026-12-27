@@ -129,9 +129,12 @@ struct Console final : cdi::Platform {
     }
     void note(const char* line) override {
         ramsyscall_printf("[%s]\n", line);
+        if (hidden()) return;
         for (; *line; line++) s_terminal.put(*line);
         s_terminal.put('\n');
     }
+    // Whether a picture of the program is in front of the text.
+    static bool hidden();
     uint32_t ticks() override {
         const uint32_t now = scanlines();
         return now / c_linesPerSecond * 100 + now % c_linesPerSecond * 100 / c_linesPerSecond;
@@ -205,6 +208,7 @@ struct Console final : cdi::Platform {
 
 // The registers are in the scratchpad.
 cdi::System s_system(s_console, *reinterpret_cast<m68k::State*>(0x1f800000));
+bool Console::hidden() { return s_system.shown() && !s_system.stopped(); }
 video::Renderer s_renderer(g_app.gpu());
 
 class MainScene final : public psyqo::Scene {
@@ -296,6 +300,21 @@ void MainScene::frame() {
         const uint32_t before = s_system.instructions();
 #endif
         cdi::System::Status status;
+        // The fields that the last frame took too much, for a program that counts them. It gets the
+        // time to answer to the one before each.
+        static uint32_t s_counted;  // when the last one began, as counted
+        uint32_t fields = (start - s_counted + c_fieldLines / 2) / c_fieldLines;
+        if (fields > 6) {
+            fields = 1;
+            s_counted = start;
+        } else {
+            if (fields == 0) fields = 1;
+            s_counted += fields * c_fieldLines;
+        }
+        for (; fields > 1; fields--) {
+            s_system.run(1000);
+            s_system.missedField();
+        }
         do {
             // Interpreted code is slow, so look at the time more often then.
             status = s_system.run(s_refused ? 300 : 2000);

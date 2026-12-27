@@ -318,6 +318,96 @@ start:  cmp.b   #'c',(%a5)              | a child of this one
         os      0x8e
         want    225, "there is no row 10"
 
+| Files in /nvr.
+        moveq   #1,%d0
+        lea     (nvr,%pc),%a0
+        os      0x84
+        move.w  %d0,(where,%a6)
+        want    0, "open /nvr"
+        moveq   #0x43,%d1               | SS_Free
+        os      0x8d
+        want    0, "how much is free"
+        move.l  %d0,%d7
+        moveq   #3,%d0
+        moveq   #3,%d1
+        move.l  #1000,%d2
+        lea     (save,%pc),%a0
+        os      0x83                    | I$Create
+        move.w  %d0,(where + 2,%a6)
+        want    0, "a file of 1000 bytes"
+        move.w  (where,%a6),%d0
+        moveq   #0x43,%d1
+        os      0x8d
+        sub.l   %d0,%d7
+        equal   %d7, 1062, "that much less"
+        move.l  #0x41424344,(buffer,%a6)
+        move.w  (where + 2,%a6),%d0
+        moveq   #4,%d1
+        lea     (buffer,%a6),%a0
+        os      0x8a                    | I$Write
+        want    0, "write"
+        move.w  (where + 2,%a6),%d0
+        move.l  #996,%d1
+        os      0x88                    | I$Seek
+        moveq   #3,%d0
+        moveq   #3,%d1
+        moveq   #0,%d2
+        lea     (other,%pc),%a0
+        os      0x83
+        move.w  %d0,%d7
+        want    0, "another one behind it"
+        moveq   #4,%d1
+        lea     (buffer,%a6),%a0
+        os      0x8a
+        move.w  (where + 2,%a6),%d0
+        moveq   #8,%d1
+        lea     (buffer,%a6),%a0
+        os      0x8a
+        want    0, "write over the end"
+        move.w  %d7,%d0
+        moveq   #0,%d1
+        os      0x88
+        move.w  %d7,%d0
+        moveq   #8,%d1
+        lea     (buffer + 16,%a6),%a0
+        os      0x89                    | I$Read
+        equal   %d1, 4, "the other one has 4 bytes"
+        move.l  (buffer + 16,%a6),%d0
+        equal   %d0, 0x41424344, "the same as before"
+        moveq   #3,%d0
+        lea     (save,%pc),%a0
+        os      0x87                    | I$Delete
+        want    250, "an open file stays"
+        move.w  (where + 2,%a6),%d0
+        os      0x8f
+        moveq   #3,%d0
+        lea     (save,%pc),%a0
+        os      0x87
+        want    0, "a closed one goes"
+        move.w  %d7,%d0
+        moveq   #0,%d1
+        os      0x88
+        move.w  %d7,%d0
+        moveq   #4,%d1
+        lea     (buffer + 20,%a6),%a0
+        os      0x89
+        move.l  (buffer + 20,%a6),%d0
+        equal   %d0, 0x41424344, "and leaves the other one alone"
+        move.w  (where,%a6),%d0
+        moveq   #96,%d1
+        lea     (buffer,%a6),%a0
+        os      0x89
+        equal   %d1, 64, "two in the directory"
+        move.l  (buffer + 32,%a6),%d0
+        equal   %d0, 0x6f746865, "the second by its name"
+        moveq   #3,%d0
+        moveq   #3,%d1
+        lea     (save,%pc),%a0
+        move.l  #9000,%d2
+        moveq   #0x23,%d0
+        os      0x83
+        want    207, "no room for 9000"
+
 | A process of this module that unlinks it more often than it was linked.
         bsr     largest
         move.l  %d0,%d6
@@ -406,6 +496,9 @@ target: .asciz  "ABCcde"
 shared: .asciz  "Shared_Data"
 bell:   .asciz  "bell"
 video:  .asciz  "/vid"
+nvr:    .asciz  "/nvr"
+save:   .asciz  "/nvr/save"
+other:  .asciz  "/nvr/other"
 name:   .asciz  "calls"
         .balign 2
 end:

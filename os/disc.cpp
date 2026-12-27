@@ -108,7 +108,7 @@ void System::noteStart(const uint8_t* s) {
     Line<64> line;
     line.text("A label should be here:");
     for (int i = 0; i < 8; i++) line.put(' ').hex(s[i], 2);
-    m_platform.note(line.c_str());
+    note(line.c_str());
 }
 
 // Finds the track, and reads what is needed to open a file.
@@ -137,7 +137,7 @@ uint16_t System::mount() {
             if (!(s = sector(c_label + 150))) return m_platform.driveFailed() ? (Error)error::WrongType : c_again;
             if (!starts(s + c_data + 1, "CD-I ")) {
                 noteStart(s + c_data);
-                if (!s[c_data] && !s[c_data + 1]) m_platform.note("Only zeros: for an image, look at its .cue.");
+                if (!s[c_data] && !s[c_data + 1]) note("Only zeros: for an image, look at its .cue.");
                 return error::WrongType;
             }
             m_track = 150;
@@ -163,7 +163,7 @@ uint16_t System::mount() {
             s += c_data;
             if (s[0] != 1 || !starts(s + 1, "CD-I ")) return error::WrongType;
             // Every sector of a disc says there what it is.
-            if (!s[(int)c_subheader + 2 - (int)c_data]) m_platform.note("This image has no subheaders: no sound, no films.");
+            if (!s[(int)c_subheader + 2 - (int)c_data]) note("This image has no subheaders: no sound, no films.");
             trimmed(m_volume, s + 40);
             trimmed(m_application, s + 574);
             for (char& c : m_application) {

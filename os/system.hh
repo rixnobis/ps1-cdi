@@ -96,7 +96,11 @@ class System {
     // Has to be called once for every field of video. Hands the picture to the
     // sink, if the program shows one.
     void field(Display::Sink&);
+    // For a field that there was no time to draw: the display has shown the picture before once
+    // more, and its interrupts have come. Without that a program would count too few of them.
+    void missedField();
     bool shown() const { return m_shown; }
+    bool stopped() const { return m_stopped; }
     // Lines of the television: 280 for a 625-line one, 240 for 525. Set it
     // before load().
     void lines(int count) { m_lines = count; }
@@ -118,9 +122,10 @@ class System {
     struct File {
         char name[29];
         bool used;
-        uint32_t at, size, room;  // the contents, in guest memory
+        uint8_t attributes;
+        uint32_t at, size, room;  // the contents, in m_nvr
     };
-    enum class Kind : uint8_t { Closed, Terminal, File, Video, Pointer, Disc, Audio };
+    enum class Kind : uint8_t { Closed, Terminal, File, Files, Video, Pointer, Disc, Audio };
     struct Path {
         Kind kind;
         uint8_t mode;
@@ -136,7 +141,7 @@ class System {
     enum class Wait : uint8_t { Nothing, Until, Event, Call, Boot };
     struct Play {
         Path* path;  // null when there is none
-        uint32_t control, sector;
+        uint32_t control, sector, first, began;
         bool paused;
         uint16_t owner;
     };
@@ -202,6 +207,10 @@ class System {
     Error dispatch(uint16_t code);
     void finish(Error);
     void describe(uint16_t code);
+    void note(const char* line);
+    uint32_t signature(uint16_t code) const;
+    Status step(int32_t& instructions);
+    void lineReached();
     void stop(const char* what);
     bool range(uint32_t at, uint32_t size) const { return at - Guest::low <= Guest::size && Guest::size - (at - Guest::low) >= size; }
 
@@ -229,6 +238,9 @@ class System {
     Error setStat();
     int findFile(const char* name) const;
     bool grow(File& file, uint32_t size);
+    uint32_t nvrFree() const;
+    uint8_t nvrRecord(uint32_t position) const;
+    Error fileDescriptor(unsigned file);
     bool pathName(uint32_t at, char* out, unsigned size, uint32_t* end) const;
 
     // disc.cpp
@@ -295,10 +307,10 @@ class System {
 
     // play.cpp
     Error startPlay(Path& path);
-    void play();
+    bool play();
     void playSector(const uint8_t* s);
     bool store(const uint8_t* s, uint32_t channel, uint32_t submode);
-    void endPlay(Error, uint32_t submode = 0);
+    void endPlay(Error, uint32_t submode = 0, const char* why = nullptr);
 
     // sound.cpp
     void resetSound();
@@ -341,6 +353,14 @@ class System {
     m68k::State& m_cpu;
     uint32_t m_before[16];  // d0 to d7 and a0 to a7 at a call, for the trace
     void describeResult(uint16_t error);
+    // For the trace: a call that looks like one of the last ones is only counted, or a program that
+    // looks at its controller all the time would do little else than print that.
+    struct Seen {
+        uint32_t call, result, used;
+    } m_seen[12] = {}, *m_same = nullptr;
+    uint32_t m_seenCount = 0, m_hidden = 0;
+    bool m_quiet = false;
+    uint16_t m_told = 0;  // the line signal, when it was printed
     uint32_t m_lowReads = 0, m_calls = 0, m_instructions = 0, m_exitCode = 0;
     uint16_t m_lineSignal = 0, m_lineCount = 0, m_lineOwner = 0;
     bool m_shown = false, m_trace = false, m_stopped = false, m_exited = false, m_event = false;
@@ -350,7 +370,9 @@ class System {
     static constexpr uint32_t c_lineEvent = 0x10001;
     Block m_blocks[c_blocks];
     unsigned m_blockCount = 0;
+    static constexpr uint32_t c_nvrSize = 8192;
     File m_files[c_files];
+    uint8_t m_nvr[c_nvrSize];  // one file behind the other
     Path m_open[c_open];
     ModuleFile m_modules[c_modules];
     Process m_self = {}, m_child = {};  // the child has no number when there is none

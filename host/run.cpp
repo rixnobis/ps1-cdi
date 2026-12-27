@@ -317,12 +317,12 @@ int main(int argc, char** argv) {
     }
     while (true) {
         pc.field(!picture);
-        switch (system.run(100000)) {
-            case cdi::System::Status::Running:
-                break;
+        const auto status = system.run(100000);
+        switch (status) {
+            case cdi::System::Status::Running:  // that was about a field
             case cdi::System::Status::Waiting:
                 static Picture sink;
-                if (!picture) usleep(20000);
+                if (!picture && status == cdi::System::Status::Waiting) usleep(16667);
                 sink.runs = 0;
                 system.field(sink);
                 memset(cdi::Guest::written, 0, sizeof(cdi::Guest::written));  // as on the console

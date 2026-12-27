@@ -42,7 +42,7 @@ bool same(const char* a, const char* b, bool prefix = false) {
 }
 
 enum : uint8_t { c_read = 1, c_write = 2, c_directory = 0x80 };
-constexpr uint32_t c_nvrSize = 8192;
+constexpr uint32_t c_header = 62;
 constexpr uint32_t c_channels = 14;  // where the options of a disc path have the channel mask
 
 }  // namespace
@@ -66,12 +66,11 @@ void System::resetPaths() {
     File& f = m_files[0];
     f.used = true;
     for (int i = 0; i < 3; i++) f.name[i] = "csd"[i];
-    f.room = 256;
-    f.at = allocate(f.room, 0);
-    if (!f.at) return;
+    f.attributes = 0x1b;
     for (const char* part : csd) {
-        while (*part) Guest::put8(f.at + f.size++, *part++);
+        while (*part) m_nvr[f.size++] = *part++;
     }
+    f.room = f.size;
 }
 
 System::Path* System::path() {
@@ -123,20 +122,56 @@ int System::findFile(const char* name) const {
     return -1;
 }
 
-bool System::grow(File& file, uint32_t size) {
-    if (size <= file.room) return true;
-    uint32_t total = size;
+// What the files leave of /nvr. The header of each takes 62 bytes, by the Green Book, figure VII.47.
+uint32_t System::nvrFree() const {
+    uint32_t used = c_header + 8;  // the free block has one too
     for (const auto& f : m_files) {
-        if (f.used && &f != &file) total += f.size;
+        if (f.used) used += c_header + f.room;
     }
-    if (total > c_nvrSize) return false;
-    const uint32_t room = (size + 255) & ~255, at = allocate(room, 0);
-    if (!at) return false;
-    for (uint32_t i = 0; i < room; i += 2) Guest::put16(at + i, i < file.size ? Guest::get16(file.at + i) : 0);
-    if (file.at) release(file.at);
-    file.at = at;
-    file.room = room;
+    return used < c_nvrSize ? c_nvrSize - used : 0;
+}
+
+// Gives a file room for so many bytes, up or down.
+bool System::grow(File& file, uint32_t size) {
+    if (size > file.room && size - file.room > nvrFree()) return false;
+    uint32_t end = 0;
+    for (const auto& f : m_files) {
+        if (f.used && f.at + f.room > end) end = f.at + f.room;
+    }
+    const uint32_t from = file.at + file.room, to = file.at + size;
+    if (to > from) {
+        for (uint32_t i = end; i > from; i--) m_nvr[i - 1 + to - from] = m_nvr[i - 1];
+        for (uint32_t i = from; i < to; i++) m_nvr[i] = 0;
+    } else {
+        for (uint32_t i = from; i < end; i++) m_nvr[i + to - from] = m_nvr[i];
+    }
+    for (auto& f : m_files) {
+        if (f.used && &f != &file && f.at >= from) f.at += to - from;
+    }
+    file.room = size;
     return true;
+}
+
+// The directory of /nvr as a file: 28 bytes of a name and the number of a descriptor, for each file.
+uint8_t System::nvrRecord(uint32_t position) const {
+    unsigned n = position / 32;
+    const uint32_t at = position % 32;
+    for (unsigned i = 0; i < c_files; i++) {
+        if (!m_files[i].used || n--) continue;
+        return at < 28 ? m_files[i].name[at] : at == 31 ? i + 1 : 0;
+    }
+    return 0;
+}
+
+// Attributes, owner, date, link count, size, date of creation.
+uint16_t System::fileDescriptor(unsigned file) {
+    const uint32_t count = m_cpu.d[2] & 0xffff, to = m_cpu.a[0];
+    if (file >= c_files || !m_files[file].used || !range(to, count)) return error::IllegalParameter;
+    const uint32_t size = m_files[file].size;
+    const uint8_t fd[16] = {m_files[file].attributes, 0, 0, 95, 1, 1, 0, 0, 1, (uint8_t)(size >> 24), (uint8_t)(size >> 16),
+                            (uint8_t)(size >> 8), (uint8_t)size, 95, 1, 1};
+    for (uint32_t i = 0; i < count; i++) Guest::put8(to + i, i < 16 ? fd[i] : 0);
+    return 0;
 }
 
 uint16_t System::callPath(uint16_t code) {
@@ -201,6 +236,9 @@ uint16_t System::open(bool create) {
     } else if (same("/ptr1", name) || same("/ptr2", name)) {
         fresh.kind = Kind::Pointer;
         fresh.file = name[4] - '1';
+    } else if (same("/nvr", name) || same("/nvr/", name)) {
+        if (create) return error::BadPathName;
+        fresh.kind = Kind::Files;
     } else if (same("/nvr/", name, true)) {
         if (mode & c_directory) return error::PathNotFound;
         int found = findFile(name + 5);
@@ -212,9 +250,23 @@ uint16_t System::open(bool create) {
             for (unsigned i = 0; i < c_files && found < 0; i++) {
                 if (!m_files[i].used) found = i;
             }
-            if (found < 0) return error::MediaFull;
+            // Bit 5 of the mode says that there is a size, for other devices. The book wants one for
+            // this in any case, but it can also be what was left in d2.
+            uint32_t room = m_cpu.d[2];
+            if (found < 0 || !nvrFree()) return error::MemoryFull;
+            if (room > nvrFree()) {
+                if (mode & 0x20) return error::MemoryFull;
+                room = 0;
+            }
+            uint32_t end = 0;
+            for (const auto& f : m_files) {
+                if (f.used && f.at + f.room > end) end = f.at + f.room;
+            }
             m_files[found] = {};
             m_files[found].used = true;
+            m_files[found].attributes = m_cpu.d[1];
+            m_files[found].at = end;
+            grow(m_files[found], room);
             for (unsigned i = 0; i < length; i++) m_files[found].name[i] = name[5 + i];
         }
         if (found < 0) return error::PathNotFound;
@@ -248,7 +300,10 @@ uint16_t System::remove() {
     if (!same("/nvr/", name, true)) return error::PathNotFound;
     const int found = findFile(name + 5);
     if (found < 0) return error::PathNotFound;
-    if (m_files[found].at) release(m_files[found].at);
+    for (const auto& p : m_open) {
+        if (p.kind == Kind::File && p.file == found) return error::DeviceBusy;
+    }
+    grow(m_files[found], 0);
     m_files[found].used = false;
     m_cpu.a[0] = end;
     return 0;
@@ -264,13 +319,19 @@ uint16_t System::read(bool line) {
         if (!e) m_cpu.d[1] = m_progress;
         return e;
     }
-    if (p.kind != Kind::File) return error::EndOfFile;  // no keyboard
-    const File& f = m_files[p.file];
-    if (p.position >= f.size) return error::EndOfFile;
-    if (count > f.size - p.position) count = f.size - p.position;
+    if (p.kind != Kind::File && p.kind != Kind::Files) return error::EndOfFile;  // no keyboard
+    uint32_t size = 0;
+    if (p.kind == Kind::File) {
+        size = m_files[p.file].size;
+    } else {
+        for (const auto& f : m_files) size += f.used ? 32 : 0;
+    }
+    if (p.position >= size) return error::EndOfFile;
+    if (count > size - p.position) count = size - p.position;
     uint32_t done = 0;
     while (done < count) {
-        const uint8_t c = Guest::get8(f.at + p.position++);
+        const uint8_t c = p.kind == Kind::File ? m_nvr[m_files[p.file].at + p.position] : nvrRecord(p.position);
+        p.position++;
         Guest::put8(to + done++, c);
         if (line && c == '\r') break;
     }
@@ -288,7 +349,7 @@ uint16_t System::write(bool line) {
             if (Guest::get8(from + i) == '\r') count = i + 1;
         }
     }
-    if (p.kind == Kind::Disc) return error::BadMode;
+    if (p.kind == Kind::Disc || p.kind == Kind::Files) return error::BadMode;
     if (p.kind == Kind::Video || p.kind == Kind::Pointer || p.kind == Kind::Audio) {
         m_cpu.d[1] = count;
         return without("text on the video device");
@@ -306,8 +367,9 @@ uint16_t System::write(bool line) {
         }
     } else {
         File& f = m_files[p.file];
-        if (count > c_nvrSize || p.position > c_nvrSize || !grow(f, p.position + count)) return error::MediaFull;
-        for (uint32_t i = 0; i < count; i++) Guest::put8(f.at + p.position++, Guest::get8(from + i));
+        if (count > c_nvrSize || p.position > c_nvrSize) return error::WriteError;
+        if (p.position + count > f.room && !grow(f, p.position + count)) return error::WriteError;
+        for (uint32_t i = 0; i < count; i++) m_nvr[f.at + p.position++] = Guest::get8(from + i);
         if (p.position > f.size) f.size = p.position;
     }
     m_cpu.d[1] = count;
@@ -321,6 +383,13 @@ uint16_t System::getStat() {
     const bool file = p.kind == Kind::File, disc = p.kind == Kind::Disc;
     const uint32_t size = file ? m_files[p.file].size : p.size;
     switch (d[1] & 0xffff) {
+        case stat::Free:
+            if (!file && p.kind != Kind::Files) return error::UnknownService;
+            d[0] = nvrFree();
+            return 0;
+        case stat::FDInf:
+            if (!file && p.kind != Kind::Files) return error::UnknownService;
+            return fileDescriptor(d[3] - 1);
         case stat::Opt:
             if (!range(to, 128)) return error::IllegalParameter;
             for (int i = 0; i < 128; i++) Guest::put8(to + i, 0);
@@ -329,7 +398,7 @@ uint16_t System::getStat() {
             return 0;
         case stat::DevNm: {
             if (!range(to, 32)) return error::IllegalParameter;
-            const char* name = file                       ? "nvr"
+            const char* name = file || p.kind == Kind::Files ? "nvr"
                                : disc                     ? "cd"
                                : p.kind == Kind::Terminal ? "term"
                                : p.kind == Kind::Video    ? "vid"
@@ -351,16 +420,9 @@ uint16_t System::getStat() {
             if ((file || disc) && p.position >= size) return error::EndOfFile;
             d[1] = 0;
             return 0;
-        case stat::FD: {
-            // Attributes, owner, date, link count, size, date of creation.
+        case stat::FD:
             if (!file) return error::UnknownService;
-            const uint32_t count = d[2] & 0xffff;
-            if (!range(to, count)) return error::IllegalParameter;
-            const uint8_t fd[16] = {0x1b, 0, 0, 95, 1, 1, 0, 0, 1, (uint8_t)(size >> 24), (uint8_t)(size >> 16),
-                                    (uint8_t)(size >> 8), (uint8_t)size, 95, 1, 1};
-            for (uint32_t i = 0; i < count; i++) Guest::put8(to + i, i < 16 ? fd[i] : 0);
-            return 0;
-        }
+            return fileDescriptor(p.file);
         case stat::PT:
             // A path to the video device has path.file 0, the first pointer: programs ask through that too.
             if (p.kind == Kind::Pointer || p.kind == Kind::Video) return pointer(p, false);
@@ -386,7 +448,7 @@ uint16_t System::setStat() {
             if (p.kind != Kind::File) return error::UnknownService;
             File& f = m_files[p.file];
             const uint32_t size = m_cpu.d[2];
-            if (size > c_nvrSize || !grow(f, size)) return error::MediaFull;
+            if (size > c_nvrSize || !grow(f, size)) return error::MemoryFull;
             f.size = size;
             return 0;
         }
