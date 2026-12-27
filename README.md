@@ -26,7 +26,7 @@ It is early. What works today, checked on a SCPH-1001 if not said otherwise:
 - a second process that shows something while the first one waits for it (`F$Fork`, `F$Wait`, `F$Chain`), and program modules by
   their names (`F$Load`, `F$Link`, `F$UnLoad`), where the higher revision of two replaces the other. Two foxes take turns that
   way (`tests/family.py`). Processes that run at the same time are not there;
-- signals and a routine of the program that takes them, alarms, events, and the kernel's smaller calls: `tests/calls.s` checks 43 things about those;
+- signals and a routine of the program that takes them, alarms, events, and the kernel's smaller calls: `tests/calls.s` checks 57 things about those and about line control tables;
 - memory, time, sleep, the terminal (text on the screen and on the debug output), and files in `/nvr`, which are kept
   in memory and lost at power-off;
 - pictures made with the display control calls (`SS_DC`): both planes, 4, 7 and 8 bits per pixel, the colors, color keys,

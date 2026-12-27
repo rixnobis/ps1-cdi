@@ -40,6 +40,7 @@ namespace {
 enum {
     DC_CrFCT, DC_RdFCT, DC_WrFCT, DC_RdFI, DC_WrFI, DC_DlFCT, DC_CrLCT, DC_RdLCT, DC_WrLCT, DC_RdLI,
     DC_WrLI, DC_DlLCT, DC_FLnk, DC_LLnk, DC_Exec, DC_Intl, DC_NOP, DC_SSig, DC_Relea, DC_SetCmp,
+    DC_PRdLCT = 27, DC_PWrLCT,
 };
 enum { GC_Pos, GC_Show, GC_Hide, GC_Ptn, GC_Col, GC_Blnk, GC_Org };
 enum { PT_Coord, PT_SSig, PT_Relea, PT_Pos, PT_Org };
@@ -160,12 +161,17 @@ uint16_t System::displayControl() {
         }
         case DC_RdLCT:
         case DC_WrLCT:
+        case DC_PRdLCT:
+        case DC_PWrLCT:
         case DC_NOP: {
             Table* t = table(d[3], true);
+            // The physical ones count the rows as they are in memory.
+            const bool physical = function == DC_PRdLCT || function == DC_PWrLCT;
             const uint32_t line = d[4] & 0xffff, column = d[5] & 0xffff;
             const uint32_t lines = d[6] & 0xffff, columns = d[7] & 0xffff;
-            const uint32_t step = t && t->high ? 1 : 2, rows = (lines + step - 1) / step;
-            if (!t || rows == 0 || columns == 0 || !cell(*t, line + (rows - 1) * step, column + columns - 1)) {
+            const uint32_t step = physical || (t && t->high) ? 1 : 2, rows = (lines + step - 1) / step;
+            if (!t || rows == 0 || columns == 0 || column + columns > 8 ||
+                (physical ? line + rows > t->count : !cell(*t, line + (rows - 1) * step, 0))) {
                 return error::IllegalParameter;
             }
             if (function != DC_NOP && ((buffer & 1) || !range(buffer, rows * columns * 4))) {
@@ -174,16 +180,17 @@ uint16_t System::displayControl() {
             uint32_t from = buffer;
             for (uint32_t r = 0; r < rows; r++) {
                 for (uint32_t c = 0; c < columns; c++, from += 4) {
-                    const uint32_t at = cell(*t, line + r * step, column + c);
+                    const uint32_t at = physical ? t->at + (line + r) * 32 + (column + c) * 4 : cell(*t, line + r * step, column + c);
                     if (function == DC_NOP) {
                         Guest::put32(at, c_nop);
-                    } else if (function == DC_WrLCT) {
+                    } else if (function == DC_WrLCT || function == DC_PWrLCT) {
                         Guest::put32(at, Guest::get32(from));
                     } else {
                         Guest::put32(from, Guest::get32(at));
                     }
                 }
             }
+            if (function == DC_RdLCT || function == DC_PRdLCT) d[0] = rows * columns;
             return 0;
         }
         case DC_FLnk: {

@@ -1,5 +1,5 @@
 | Checks the kernel's smaller calls: dates, names, bit maps, checksums, data modules, memory, events
-| and alarms, and a process that unlinks its own module. Writes a line for each check and ends with
+| and alarms, a process that unlinks its own module, and the rows of line control tables. Writes a line for each check and ends with
 | the number of the ones that failed.
 
         .equ    I_WritLn, 0x8c
@@ -255,6 +255,69 @@ start:  cmp.b   #'c',(%a5)              | a child of this one
         os      0x53
         want    0, "a free one goes"
 
+| The rows of a line control table, one with the odd lines behind the even ones and one without.
+        lea     (video,%pc),%a0
+        moveq   #3,%d0
+        os      0x84                    | I$Open
+        move.w  %d0,(where + 2,%a6)
+        want    0, "open /vid"
+        moveq   #1,%d7                  | columns, or the resolution
+2:      move.w  (where + 2,%a6),%d0
+        moveq   #0x56,%d1               | SS_DC
+        moveq   #6,%d2                  | an LCT
+        moveq   #0,%d3
+        moveq   #20,%d4
+        moveq   #0,%d5
+        move.b  %d7,%d5
+        os      0x8e
+        move.w  %d0,(where,%a6)
+        move.l  #0x11111111,(buffer,%a6)
+        move.l  #0x12222222,(buffer + 4,%a6)
+        move.w  (where + 2,%a6),%d0
+        move.w  (where,%a6),%d3
+        moveq   #0x56,%d1
+        moveq   #28,%d2                 | write
+        moveq   #2,%d4
+        moveq   #3,%d5
+        moveq   #2,%d6
+        move.l  %d7,-(%sp)
+        moveq   #1,%d7
+        lea     (buffer,%a6),%a0
+        os      0x8e
+        want    0, "write two rows as they are"
+        clr.l   (buffer,%a6)
+        move.w  (where + 2,%a6),%d0
+        moveq   #0x56,%d1
+        moveq   #27,%d2                 | read
+        os      0x8e
+        want    0, "and read them"
+        equal   %d0, 2, "that is two"
+        move.l  (buffer,%a6),%d6
+        equal   %d6, 0x11111111, "the first one"
+        move.l  (%sp)+,%d7
+        move.w  (where + 2,%a6),%d0
+        moveq   #0x56,%d1
+        moveq   #9,%d2                  | one instruction
+        moveq   #4,%d4                  | rows 2 and 3 are lines 4 and 6 in both
+        os      0x8e
+        equal   %d0, 0x11111111, "row 2 is line 4"
+        move.w  (where + 2,%a6),%d0
+        moveq   #0x56,%d1
+        moveq   #6,%d4
+        os      0x8e
+        equal   %d0, 0x12222222, "row 3 is line 6"
+        subq.l  #1,%d7
+        bcc     2b
+        move.w  (where + 2,%a6),%d0
+        move.w  (where,%a6),%d3
+        moveq   #0x56,%d1
+        moveq   #28,%d2
+        moveq   #9,%d4
+        moveq   #2,%d6
+        moveq   #1,%d7
+        os      0x8e
+        want    225, "there is no row 10"
+
 | A process of this module that unlinks it more often than it was linked.
         bsr     largest
         move.l  %d0,%d6
@@ -342,6 +405,7 @@ pattern: .ascii "a*c?E"
 target: .asciz  "ABCcde"
 shared: .asciz  "Shared_Data"
 bell:   .asciz  "bell"
+video:  .asciz  "/vid"
 name:   .asciz  "calls"
         .balign 2
 end:

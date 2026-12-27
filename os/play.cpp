@@ -68,6 +68,13 @@ uint16_t System::startPlay(Path& p) {
     m_play.owner = m_self.id;
     m_play.sector = p.start + n + p.foreign;
     p.foreign = 0;
+    if (m_trace) {
+        Line<160> line;
+        line.text("  sector ").hex(m_play.sector).text(", signal ").dec(Guest::get16(block + PCB_Sig)).text(", records ").dec(Guest::get32(block + PCB_Rec));
+        line.text(", channels ").hex(Guest::get32(block + PCB_Chan)).text(", to the ear ").hex(Guest::get16(block + PCB_AChan));
+        line.text(", video ").hex(Guest::get32(block + PCB_Video)).text(", audio ").hex(Guest::get32(block + PCB_Audio));
+        m_platform.note(line.text(", data ").hex(Guest::get32(block + PCB_Data)).c_str());
+    }
     return 0;
 }
 

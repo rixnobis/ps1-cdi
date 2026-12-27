@@ -362,7 +362,8 @@ uint16_t System::getStat() {
             return 0;
         }
         case stat::PT:
-            if (p.kind == Kind::Pointer) return pointer(p, false);
+            // A path to the video device has path.file 0, the first pointer: programs ask through that too.
+            if (p.kind == Kind::Pointer || p.kind == Kind::Video) return pointer(p, false);
             break;
         case stat::SM:
             if (p.kind == Kind::Audio) return getSound();
@@ -415,7 +416,7 @@ uint16_t System::setStat() {
             if (p.kind == Kind::Video) return cursorControl();
             break;
         case stat::PT:
-            if (p.kind == Kind::Pointer) return pointer(p, true);
+            if (p.kind == Kind::Pointer || p.kind == Kind::Video) return pointer(p, true);
             break;
     }
     if (p.kind == Kind::Audio) {
