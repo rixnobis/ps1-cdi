@@ -109,7 +109,7 @@ void Renderer::begin() {
     m_same = m_resend = false;
     m_clut[0] = m_clut[1] = 0;
     m_clutVersion[0] = m_clutVersion[1] = 0xffffffff;
-    m_started = false;
+    m_started = m_hasCursor = false;
 }
 
 void Renderer::startLists() {
@@ -161,6 +161,7 @@ bool Renderer::pixelsChanged(const Display& d) const {
 void Renderer::end() {
     drain();
     if (!m_started && !m_resend) startLists();
+    drawCursor();
     // Nobody looks at what is written to the lines in the other rows from here on.
     for (int i = 0; i < 2; i++) {
         if (m_used[i]) {
@@ -197,6 +198,45 @@ void Renderer::end() {
     uint32_t* w = reinterpret_cast<uint32_t*>(&Guest::block(Guest::low & ~2047));
     uint32_t* const end = reinterpret_cast<uint32_t*>(&Guest::block(Guest::low + Guest::size - 1) + 1);
     for (; w < end; w += 4) w[0] = w[1] = w[2] = w[3] = 0;
+}
+
+void Renderer::drawCursor() {
+    const int parity = m_gpu.getParity();
+    if (m_resend) {
+        m_node = m_keptNodes[parity];
+    } else {
+        m_keptNodes[parity] = m_node;
+    }
+    m_lists[parity][c_cursor] = {-1, -1, 0, nullptr};
+    if (!m_hasCursor) return;
+    const Display::Cursor& c = m_cursor;
+    const uint32_t level = (c.color & 8) ? 255 : 128;
+    const uint32_t color = 0x60000000 | ((c.color & 4) ? level : 0) | ((c.color & 2) ? level << 8 : 0) | ((c.color & 1) ? level << 16 : 0);
+    const auto pixels = [&c](int y) {
+        const uint32_t row = c.rows[y];
+        if (!c.fine) return row;
+        // Two of them are one here.
+        uint32_t r = 0;
+        for (int i = 0; i < 16; i++) r |= (row >> (15 - i) & 1) << (15 - ((i + (c.x & 1)) >> 1));
+        return r;
+    };
+    for (int y = 0, rows; y < 16; y += rows) {
+        const uint32_t row = pixels(y);
+        for (rows = 1; y + rows < 16 && pixels(y + rows) == row; rows++) {}
+        for (int x = 0; x < 16;) {
+            if (!(row >> (15 - x) & 1)) {
+                x++;
+                continue;
+            }
+            const int first = x;
+            while (x < 16 && (row >> (15 - x) & 1)) x++;
+            uint32_t* const w = reserve(c_cursor, 3);
+            if (!w) return;
+            w[0] = color;
+            w[1] = uint32_t(c.y + y) << 16 | (((c.x >> 1) + first) & 0xffff);
+            w[2] = rows << 16 | (x - first);
+        }
+    }
 }
 
 // Where the next `rows` rows go, from row y of the texture, for `width` pixels from x on.

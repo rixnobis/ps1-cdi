@@ -202,6 +202,16 @@ struct Picture final : cdi::Display::Sink {
             }
         }
     }
+    void cursor(const cdi::Display::Cursor& c) override {
+        const int level = (c.color & 8) ? 255 : 128;
+        for (int y = 0; y < 16; y++) {
+            for (int i = 0; i < 16; i++) {
+                const int row = c.y + y, column = c.fine ? (c.x + i) >> 1 : (c.x >> 1) + i;
+                if (!(c.rows[y] >> (15 - i) & 1) || row < 0 || row >= cdi::Display::c_maxLines || column < 0 || column >= c_width) continue;
+                for (int k = 0; k < 3; k++) rgb[row][column][k] = (c.color & (4 >> k)) ? level : 0;
+            }
+        }
+    }
     bool pixel(const cdi::Display& d, int i, int y, int x, uint32_t& v) {
         const auto& p = d.plane[i];
         const uint32_t at = d.start[i][y];

@@ -52,6 +52,7 @@ constexpr uint32_t c_nop = 0x10000000, c_link = 0x20000000;
 void System::resetVideo() {
     for (auto& t : m_tables) t = {};
     m_display = {};
+    m_cursor = {};
     // A program that never loads the display parameters gets plain pixels.
     for (auto& p : m_display.plane) p.hold = p.repeat = 1;
     m_event = false;
@@ -236,9 +237,64 @@ uint16_t System::displayControl() {
 }
 
 uint16_t System::cursorControl() {
-    const uint32_t function = m_cpu.d[2] & 0xffff;
-    if (function == GC_Hide) return 0;
+    const auto& d = m_cpu.d;
+    auto& c = m_cursor;
+    const uint32_t function = d[2] & 0xffff;
+    const int16_t x = d[3] >> 16, y = d[3];
+    switch (function) {
+        case GC_Pos:
+            c.x = x;
+            c.y = y;
+            return 0;
+        case GC_Show:
+            c.on = true;
+            c.owner = m_self.id;
+            return 0;
+        case GC_Hide:
+            c.on = false;
+            return 0;
+        case GC_Ptn: {
+            // The book has the size in the units of a position, but a program was seen that gives 16 by
+            // 16 for a normal one, so it is taken for pixels.
+            const uint32_t wide = d[4] >> 16, high = d[4] & 0xffff, bytes = (wide + 15) / 16 * 2, from = m_cpu.a[0];
+            if ((from & 1) || high > 1024 || !range(from, bytes * high)) return error::IllegalParameter;
+            c.hitX = x;
+            c.hitY = y;
+            c.shape.fine = (d[5] & 0xffff) != 0;
+            for (uint32_t i = 0; i < 16; i++) {
+                c.shape.rows[i] = i < high && bytes ? Guest::get16(from + i * bytes) & (wide < 16 ? 0xffff0000 >> wide : 0xffff) : 0;
+            }
+            return 0;
+        }
+        case GC_Col:
+            c.shape.color = d[3] >> 31 << 3 | (d[3] >> 23 & 1) << 2 | (d[3] >> 15 & 1) << 1 | (d[3] >> 7 & 1);
+            return 0;
+        case GC_Blnk:
+            if (!(d[3] >> 4 & 7)) return error::IllegalParameter;
+            c.blink = d[3];
+            c.fields = 0;
+            return 0;
+        case GC_Org:
+            c.originX = x;
+            c.originY = y;
+            return 0;
+    }
     return without("SS_GC", function);
+}
+
+void System::showCursor(Display::Sink& sink) {
+    auto& c = m_cursor;
+    if (!c.on) return;
+    Display::Cursor now = c.shape;
+    now.x = c.x + c.originX - c.hitX;
+    now.y = (c.y + c.originY - c.hitY) >> 1;
+    // On and off for so many times 12 fields.
+    const uint32_t on = (c.blink >> 4 & 7) * 12, off = (c.blink & 7) * 12;
+    if (off && c.fields++ % (on + off) >= on) {
+        if (!(c.blink >> 15)) return;
+        now.color ^= 7;
+    }
+    sink.cursor(now);
 }
 
 uint16_t System::pointer(Path& path, bool set) {
@@ -296,7 +352,9 @@ void System::field(Display::Sink& sink) {
         if (p.x > 767) p.x = 767;
         if (p.y > 559) p.y = 559;
     }
-    if (shown() && m_display.run(m_lines, 384, sink)) lineReached();
+    if (!shown()) return;
+    if (m_display.run(m_lines, 384, sink)) lineReached();
+    showCursor(sink);
 }
 
 void System::missedField() {

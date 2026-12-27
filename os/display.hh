@@ -62,6 +62,14 @@ struct Display {
         uint8_t depth;   // 0 for 8 bits per pixel, 1 for 4
     };
 
+    // The one thing in front of both planes: 16 by 16 pixels of one color.
+    struct Cursor {
+        int16_t x, y;       // of its corner, in lines, and half pixels to the right
+        bool fine;          // its pixels are half as wide
+        uint8_t color;      // as the backdrop has it: intensity, red, green, blue
+        uint16_t rows[16];  // bit 15 is on the left
+    };
+
     // Gets every run of lines with the same settings, top to bottom.
     struct Sink {
         virtual void lines(const Display&, int first, int last) = 0;
@@ -70,6 +78,8 @@ struct Display {
         // Asked first if all of the tables are as they were in the last field. With
         // true it shows the picture from then again, and gets no lines.
         virtual bool again(const Display&) { return false; }
+        // After the lines, in every field in which it can be seen.
+        virtual void cursor(const Cursor&) {}
     };
 
     // A part of the lines, between two places where a matte command does something.

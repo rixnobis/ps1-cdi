@@ -369,6 +369,7 @@ void System::clear(Process& p) {
     for (auto& q : m_pointers) {
         if (q.owner == p.id) q.signal = 0;
     }
+    if (m_cursor.owner == p.id) m_cursor.on = false;
     releaseAll(p.id);
 }
 

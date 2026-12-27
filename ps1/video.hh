@@ -65,6 +65,11 @@ class Renderer final : public cdi::Display::Sink {
     void lines(const cdi::Display&, int first, int last) override;
     uint32_t behind(int plane) override { return m_behind[plane]; }
     bool again(const cdi::Display&) override;
+    void cursor(const cdi::Display::Cursor& c) override {
+        m_cursor = c;
+        m_hasCursor = true;
+    }
+    void drawCursor();
     bool pixelsChanged(const cdi::Display&) const;
     void copyRows(const cdi::Display&, int plane, int first, int last);
     void copyCoarseRows(const cdi::Display&, int plane, int first, int last);
@@ -112,7 +117,7 @@ class Renderer final : public cdi::Display::Sink {
     // page of the plane in the back, and the same for the one in front. The others are
     // for drawMasked(): the holes, two for spans with another brightness, two for the
     // whole plane in front, and the end of the mask.
-    enum { c_backdrop = 0, c_back = 1, c_front = 3, c_holes = 5, c_spans = 6, c_whole = 8, c_unmask = 10, c_lists };
+    enum { c_backdrop = 0, c_back = 1, c_front = 3, c_holes = 5, c_spans = 6, c_whole = 8, c_unmask = 10, c_cursor = 11, c_lists };
     struct List {
         int first, last;      // nodes
         uint32_t mode;        // the last texture page command
@@ -121,7 +126,10 @@ class Renderer final : public cdi::Display::Sink {
     // Whether the lists of a frame are for tables and pixels that had not changed. Not
     // after the first such field: what a table sets at the bottom still counts at the top.
     bool m_settled[2] = {false, false};
-    bool m_same, m_resend, m_started;
+    bool m_same, m_resend, m_started, m_hasCursor;
+    cdi::Display::Cursor m_cursor;
+    // The cursor is in a list of its own, which is made in every field. Its nodes are behind these.
+    unsigned m_keptNodes[2] = {0, 0};
     psyqo::GPU& m_gpu;
     Node m_buffers[2][c_nodes];
     unsigned m_node, m_clut[2];

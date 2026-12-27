@@ -403,6 +403,14 @@ class System {
     uint8_t m_parameters[1024];
     Table m_tables[c_tables];
     Pointer m_pointers[c_pointers];
+    struct {
+        bool on;
+        uint16_t owner, blink;
+        int16_t x, y, hitX, hitY, originX, originY;  // the way programs count, twice the pixels
+        uint32_t fields;                             // since the blinking began
+        Display::Cursor shape;
+    } m_cursor = {};
+    void showCursor(Display::Sink&);
     Map m_maps[c_maps];
     Output m_output = {};
     Alarm m_alarms[c_alarms];

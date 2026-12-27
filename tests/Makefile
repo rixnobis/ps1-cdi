@@ -35,7 +35,7 @@ fox.mod: fox.rl7
 fox.rl7: fox.py
 	python3 fox.py .
 
-all: hello.mod fox.mod files.mod play.mod song.mod maps.mod ring.mod pair.mod pairdata.mod pairsame.mod pairnew.mod calls.mod traps.mod math.mod patch.mod foxdisc.mod family.mod white.mod aurora.mod scenes.mod iris.mod walk.mod walkcode.mod walkload.mod
+all: hello.mod fox.mod files.mod play.mod song.mod maps.mod ring.mod pair.mod pairdata.mod pairsame.mod pairnew.mod calls.mod traps.mod math.mod patch.mod foxdisc.mod family.mod white.mod aurora.mod cursor.mod scenes.mod iris.mod walk.mod walkcode.mod walkload.mod
 .PHONY: all
 
 # The figures of walk.s as code, eight pictures of each, in the module or not.

@@ -34,6 +34,7 @@ It is early. What works today, checked on a SCPH-1001 if not said otherwise:
   mixing, mattes, pixel hold and repeat, line control tables, and the `line_event` event;
 - run-length pictures with 3 and 7 bits per pixel, unpacked again whenever they change;
 - DYUV pictures (`tests/aurora.s`), at any brightness;
+- the graphics cursor (`SS_GC`), blinking too (`tests/cursor.s`);
 - controllers as the player's pointing devices, one for each port;
 - the [controller test](https://github.com/TwBurn/cdi-debugcontrol) by TwBurn, at the full 60 fields per second;
 - three of the examples of [clang-retro/cdi-sdk](https://github.com/clang-retro/cdi-sdk): `hello`, `sysinfo`, and
@@ -80,7 +81,7 @@ from what the decoder on a PC makes of them, after the best short filter for the
 notes, most at 18900 Hz: 1 dB at 2 to 4 kHz, 4 dB up to 7 kHz.
 
 Not there yet: RGB pictures, the drawing calls
-(`SS_DM`, `SS_DR`), the graphics cursor, CD audio, the error maps of `SS_Play`, the `math` and `cio` modules of the
+(`SS_DM`, `SS_DR`), CD audio, the error maps of `SS_Play`, the `math` and `cio` modules of the
 player, and the timing of its CPU. There is no commercial disc here to test with: expect one to stop at something that is missing.
 
 ## Building
