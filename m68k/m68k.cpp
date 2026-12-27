@@ -86,7 +86,13 @@ struct Core {
             return 0;
         }
         if (!Bus::ok(a)) {
-            s.halt(Stop::BadRead, a);
+            // The vectors are there on a player, and programs do read through a pointer that is
+            // null. What they find there is not known; here it is zero.
+            if (a < 0x400) {
+                s.low = a + 1;
+            } else {
+                s.halt(Stop::BadRead, a);
+            }
             return 0;
         }
         if constexpr (SZ == 1) return Bus::get8(a);

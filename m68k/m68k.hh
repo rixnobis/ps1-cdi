@@ -72,6 +72,7 @@ struct State {
     uint16_t system;    // upper byte of SR, only ever read back
     Stop stop;
     uint8_t trap;
+    uint32_t low;       // address of a read below the program's memory, and one
 
     uint32_t ccr() const { return (x << 4) | ((n >> 31) << 3) | ((z == 0) << 2) | ((v >> 31) << 1) | c; }
     void ccr(uint32_t f) {

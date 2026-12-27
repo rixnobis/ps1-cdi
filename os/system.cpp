@@ -56,7 +56,7 @@ uint16_t System::begin(uint32_t module, const char* parameters) {
 
 void System::reset() {
     m_cpu = {};
-    m_calls = m_instructions = m_exitCode = 0;
+    m_lowReads = m_calls = m_instructions = m_exitCode = 0;
     m_self = {};
     m_self.id = 2;
     m_self.working = m_self.execution = 1;
@@ -105,6 +105,25 @@ void System::stop(const char* what) {
         for (int i = 0; i < 4; i++) line.put(' ').hex(r[i], 8);
         m_platform.note(line.c_str());
     }
+}
+
+// What a call has changed, if anything.
+void System::describeResult(uint16_t e) {
+    Line<120> line;
+    line.text("  ->");
+    if (e) {
+        line.text(" error ");
+        if (e >> 8) line.dec(e >> 8).put(':');
+        line.dec(e & 255);
+    }
+    bool any = e;
+    for (int i = 0; i < 16; i++) {
+        const uint32_t now = i < 8 ? m_cpu.d[i] : m_cpu.a[i - 8];
+        if (now == m_before[i]) continue;
+        line.put(' ').put(i < 8 ? 'd' : 'a').dec(i & 7).put('=').hex(now);
+        any = true;
+    }
+    if (any) m_platform.note(line.c_str());
 }
 
 uint16_t System::without(const char* name, uint32_t function) {
@@ -231,6 +250,14 @@ System::Status System::run(int32_t instructions) {
         const uint32_t count = m68k::executed(m_cpu, instructions);
         m_instructions += count;
         instructions -= count + c_callCost;
+        if (m_cpu.low) {
+            if (m_lowReads++ < 4) {
+                Line<80> line;
+                line.text("reads address ").hex(m_cpu.low - 1).text(" at ").hex(m_cpu.at);
+                m_platform.note(line.text(", gets zero").c_str());
+            }
+            m_cpu.low = 0;
+        }
         if (why == m68k::Stop::Budget) return Status::Running;
         if (why != m68k::Stop::Trap) {
             Line<96> line;
@@ -251,7 +278,13 @@ System::Status System::run(int32_t instructions) {
         const uint16_t code = Guest::get16(m_cpu.pc);
         m_cpu.pc += 2;
         m_calls++;
-        if (m_trace) describe(code);
+        if (m_trace) {
+            describe(code);
+            for (int i = 0; i < 8; i++) {
+                m_before[i] = m_cpu.d[i];
+                m_before[i + 8] = m_cpu.a[i];
+            }
+        }
         m_self.call = code;
         m_progress = 0;
         m_boot.kind = Kind::Closed;
@@ -270,9 +303,8 @@ void System::finish(uint16_t e) {
     }
     if (e == c_restored) return;
     m_cpu.c = e != 0;
-    if (!e) return;
-    m_cpu.d[1] = (m_cpu.d[1] & 0xffff0000) | e;
-    if (m_trace) m_platform.note(Line<32>().text("  -> error ").dec(e).c_str());
+    if (m_trace) describeResult(e);
+    if (e) m_cpu.d[1] = (m_cpu.d[1] & 0xffff0000) | e;
 }
 
 uint16_t System::dispatch(uint16_t code) {

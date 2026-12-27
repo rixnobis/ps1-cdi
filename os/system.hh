@@ -299,7 +299,9 @@ class System {
 
     Platform& m_platform;
     m68k::State& m_cpu;
-    uint32_t m_calls = 0, m_instructions = 0, m_exitCode = 0;
+    uint32_t m_before[16];  // d0 to d7 and a0 to a7 at a call, for the trace
+    void describeResult(uint16_t error);
+    uint32_t m_lowReads = 0, m_calls = 0, m_instructions = 0, m_exitCode = 0;
     uint16_t m_lineSignal = 0, m_lineCount = 0, m_lineOwner = 0;
     bool m_shown = false, m_trace = false, m_stopped = false, m_exited = false, m_event = false;
     int m_lines = 240;

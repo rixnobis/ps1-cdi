@@ -74,9 +74,23 @@ uint16_t System::addModules(uint32_t at, uint32_t size) {
         f.links = 0;
         uint32_t end = 0;
         do {
+            if (m_trace) {
+                Line<96> line;
+                line.text("  module ");
+                for (uint32_t n = at + end + Guest::get32(at + end + M_Name); range(n, 1) && Guest::get8(n) > 32; n++) line.put(Guest::get8(n));
+                line.text(" at ").hex(at + end).text(", type ").hex(Guest::get16(at + end + M_Type), 4);
+                m_platform.note(line.text(", size ").hex(Guest::get32(at + end + M_Size)).c_str());
+            }
             end += (Guest::get32(at + end + M_Size) + 1) & ~1;
         } while (end < size && !check(at + end, size - end));
         f.size = end;
+        if (m_trace && end < size) {
+            Line<64> line;
+            line.text("  then ").hex(size - end).text(" bytes, error ").dec(check(at + end, size - end));
+            line.text(": ");
+            for (uint32_t i = 0; i < 4 && i < size - end; i++) line.hex(Guest::get8(at + end + i), 2);
+            m_platform.note(line.c_str());
+        }
 #ifdef M68K_JIT
         m68k::jit::reset(m_cpu);  // there may have been other code in that place
 #endif
