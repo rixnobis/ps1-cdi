@@ -61,6 +61,13 @@ inline uint32_t unpackRunsPlain(uint32_t from, uint8_t* to, uint32_t width, uint
     return from;
 }
 
+// How far to look for the end of that many lines, at most. What is shown before it was read has no
+// ends, and looking for one all through memory takes a third of a second.
+inline uint32_t runsLimit(uint32_t from, uint32_t width, uint32_t lines, uint32_t end) {
+    const uint32_t most = lines * (2 * width + 64);
+    return end - from > most ? from + most : end;
+}
+
 // Only finds the end of the lines.
 inline uint32_t skipRuns(uint32_t from, uint32_t width, uint32_t lines, uint32_t limit) {
     for (; lines; lines--) {

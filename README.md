@@ -27,15 +27,18 @@ It is early. What works today, checked on a SCPH-1001 if not said otherwise:
   their names (`F$Load`, `F$Link`, `F$UnLoad`), where the higher revision of two replaces the other. Two foxes take turns that
   way (`tests/family.py`). Processes that run at the same time are not there;
 - trap handlers that a program brings itself (`F$TLink`, `tests/traps.s`), linked at the start or by the first call;
+- what programs look up in the kernel's memory: the system globals (`F$SetSys`, or the pointer at address 0), the module
+  directory and the descriptor of their process, as far as they are documented. The modules of the player itself are in there with a name only;
 - the C library module of the player, `cio`: files with and without a buffer, the `printf` and `scanf` families, `malloc` and its
   relatives, time and dates. `tests/cio.s` checks 93 things about it, 9 of them with files on a disc, those in PCSX-Redux only. Eight functions
   of its 70 are missing, the ones for directories, `os9exec` and `modloadp`. A program that calls one of them stops with its name;
-- signals and a routine of the program that takes them, alarms, events, and the kernel's smaller calls: `tests/calls.s` checks 72 things about those, line control tables, and files in `/nvr`;
+- signals and a routine of the program that takes them, alarms, events, and the kernel's smaller calls: `tests/calls.s` checks 83 things about those, line control tables, and files in `/nvr`;
 - memory, time, sleep, the terminal (text on the screen and on the debug output), and files in `/nvr`, which are kept
   in memory and lost at power-off;
 - pictures made with the display control calls (`SS_DC`): both planes, 4, 7 and 8 bits per pixel, the colors, color keys,
   mixing, mattes, pixel hold and repeat, line control tables, and the `line_event` event;
-- run-length pictures with 3 and 7 bits per pixel, unpacked again whenever they change;
+- run-length pictures with 3 and 7 bits per pixel, unpacked again whenever they change.
+  One that is shown before it was read, whose lines have no end yet, costs no more than others (`tests/late.s`);
 - DYUV pictures (`tests/aurora.s`), at any brightness;
 - the graphics cursor (`SS_GC`), blinking too (`tests/cursor.s`);
 - controllers as the player's pointing devices, one for each port;

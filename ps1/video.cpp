@@ -114,6 +114,7 @@ void Renderer::begin() {
 
 void Renderer::startLists() {
     m_started = true;
+    m_missing = false;
     m_node = 0;
     for (int i = 0; i < 2; i++) {
         m_nextRow[i] = m_base[i];
@@ -137,6 +138,7 @@ bool Renderer::again(const Display& d) {
 }
 
 bool Renderer::pixelsChanged(const Display& d) const {
+    if (m_missing) return true;
     for (int plane = 0; plane < 2; plane++) {
         for (int y = 0; y < c_height; y++) {
             const uint32_t start = d.start[plane][y];
@@ -390,6 +392,9 @@ void repeat(uint8_t* row, unsigned times) {
 
 }  // namespace
 
+// In m_shown, for run-length lines that were not there.
+constexpr uint32_t c_blank = 0xff000000;
+
 PICTURE_CODE void Renderer::unpackRows(const Display& d, int plane, int first, int last) {
     const uint32_t limit = Guest::low + Guest::size;
     uint32_t* const shown = m_shown[plane];
@@ -403,8 +408,21 @@ PICTURE_CODE void Renderer::unpackRows(const Display& d, int plane, int first, i
         for (count = 1; count < 8 && y + count <= last && slot + count < c_rows && d.start[plane][y + count] == Display::c_behind;) count++;
         for (int i = 1; i < count; i++) m_row[plane][y + i] = slot + i;
         m_nextRow[plane] = slot + count;
+        // Lines that are not there are black, once.
+        const auto blank = [&](uint8_t* to) {
+            m_missing = true;
+            for (uint32_t* w = reinterpret_cast<uint32_t*>(to), *const end = w + count * c_width / 4; w < end;) *w++ = 0;
+            for (int i = 0; i < count; i++) {
+                shown[slot + i] = c_blank;
+                m_column[plane][slot + i] = 0;
+            }
+        };
         if (!Guest::ok(at)) {
             at = 0;
+            m_missing = true;
+            bool black = true;
+            for (int i = 0; i < count; i++) black = black && shown[slot + i] == c_blank;
+            if (!black) blank(reinterpret_cast<uint8_t*>(room(plane, slot, count, false)));
             continue;
         }
         const uint32_t group = 0x80000000 | at;
@@ -418,17 +436,21 @@ PICTURE_CODE void Renderer::unpackRows(const Display& d, int plane, int first, i
 #ifdef STATS
         const uint16_t before = COUNTERS[1].value;
 #endif
-        at = cdi::unpackRuns(at, to, c_width, count, limit);
+        at = cdi::unpackRuns(at, to, c_width, count, cdi::runsLimit(at, c_width, count, limit));
 #ifdef STATS
         stats.unpacking += (uint16_t)(COUNTERS[1].value - before);
 #endif
+        if (!at) {
+            blank(to);
+            continue;
+        }
         for (int i = 0; i < count; i++) {
             if (d.plane[plane].hold > 1) hold(to + i * c_width, d.plane[plane].hold);
             m_hold[plane][slot + i] = d.plane[plane].hold | 1 << 8;
             m_column[plane][slot + i] = 0;
         }
         m_end[plane][slot] = at;
-        shown[slot] = at ? group | count << 24 : 0;
+        shown[slot] = group | count << 24;
         for (int i = 1; i < count; i++) shown[slot + i] = group | (8 + i) << 24;
     }
     m_behind[plane] = at;
@@ -560,7 +582,7 @@ void Renderer::skipRows(const Display& d, int plane, int first, int last) {
     uint32_t at = m_behind[plane];
     for (int y = first; y <= last; y++) {
         if (d.start[plane][y] != Display::c_behind) at = d.start[plane][y];
-        at = Guest::ok(at) ? cdi::skipRuns(at, c_width, 1, Guest::low + Guest::size) : 0;
+        at = Guest::ok(at) ? cdi::skipRuns(at, c_width, 1, cdi::runsLimit(at, c_width, 1, Guest::low + Guest::size)) : 0;
     }
     m_behind[plane] = at;
 }

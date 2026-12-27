@@ -51,6 +51,7 @@ uint16_t System::begin(uint32_t module, const char* parameters) {
     m_parameters[length++] = '\r';
     const Error e = start(m_self, module, 0, length);
     m_cpu = m_self.cpu;
+    listModules();
     return e;
 }
 
@@ -78,6 +79,7 @@ void System::reset() {
     m_mount = Mount::None;
     m_stopped = m_exited = false;
     resetMemory();
+    resetGlobals();
 #ifdef M68K_JIT
     static System* s_this;
     s_this = this;
@@ -286,6 +288,7 @@ constexpr int32_t c_callCost = 10;
 System::Status System::run(int32_t instructions) {
     if (m_exited) return Status::Exited;
     if (m_stopped) return Status::Stopped;
+    tickGlobals();
     // In pieces, each with a sector at most.
     constexpr int32_t c_piece = 2000;
     while (true) {
@@ -394,6 +397,20 @@ void System::finish(uint16_t e) {
         m_self.wait = Wait::Call;
         return;
     }
+    switch (m_self.call) {
+        case call::Link:
+        case call::Load:
+        case call::UnLink:
+        case call::UnLoad:
+        case call::DatMod:
+        case call::Fork:
+        case call::Wait:
+        case call::Chain:
+        case call::Exit:
+        case call::TLink:
+        case call::Icpt:
+            listModules();
+    }
     if (e == c_restored) return;
     m_cpu.c = e != 0;
     if (m_trace) describeResult(e);
@@ -474,14 +491,11 @@ uint16_t System::dispatch(uint16_t code) {
         case call::Event:
             return event();
         case call::SetSys:
-            // Variables of the kernel, by offset. The C library's malloc reads
-            // this one and rounds it up to a count of its blocks: it has to be
-            // the smallest size of an allocation.
-            if ((d[0] & 0xffff) == 0x7c && (d[1] & 0x80000000)) {
-                d[2] = 16;
-                return 0;
-            }
-            break;
+            return systemVariable();
+        case call::GModDr:
+        case call::GPrDBT:
+        case call::GPrDsc:
+            return copySystem(code);
         case call::STrap:
             return without("F$STrap");
         case call::PErr:

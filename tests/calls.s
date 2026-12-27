@@ -318,6 +318,78 @@ start:  cmp.b   #'c',(%a5)              | a child of this one
         os      0x8e
         want    225, "there is no row 10"
 
+| The system globals, by F$SetSys and by the pointer at the start of memory.
+        moveq   #0x3c,%d0               | D_ModDir
+        move.l  #0x80000004,%d1
+        os      0x27                    | F$SetSys
+        want    0, "where the module directory is"
+        movea.w #0,%a0
+        movea.l (%a0),%a0
+        move.l  %d2,%d3
+        sub.l   (0x3c,%a0),%d3
+        equal   %d3, 0, "the same by the pointer at 0"
+        move.w  0,%d3
+        swap    %d3
+        move.w  2,%d3
+        cmp.l   %a0,%d3
+        sne     %d3
+        and.l   #1,%d3
+        equal   %d3, 0, "read by halves"
+        movea.w #0,%a0
+        movea.l (%a0),%a0
+        movea.l (0x40,%a0),%a1
+        movea.l %d2,%a0
+        lea     (module,%pc),%a2
+        moveq   #0,%d4                  | modules that are there, and this one
+        moveq   #0,%d5
+1:      cmpa.l  %a1,%a0
+        bcc     3f
+        tst.l   (%a0)
+        beq     2f
+        addq.l  #1,%d4
+        cmpa.l  (%a0),%a2
+        bne     2f
+        move.w  (12,%a0),%d5
+2:      lea     (16,%a0),%a0
+        bra     1b
+3:      equal   %d4, 12, "modules in it"
+        equal   %d5, 1, "this one, with a link"
+        movea.w #0,%a0
+        movea.l (%a0),%a0
+        movea.l (0x4c,%a0),%a1          | D_Proc
+        move.l  (0x38,%a1),%d3
+        lea     (module,%pc),%a2
+        sub.l   %a2,%d3
+        equal   %d3, 0, "this one runs, by the descriptor of the process"
+        move.l  #70000,%d4
+        move.l  (0x54,%a0),%d3          | D_Ticks
+4:      moveq   #1,%d0
+        os      0x0a                    | F$Sleep
+        subq.l  #1,%d4
+        cmp.l   (0x54,%a0),%d3
+        bne     5f
+        tst.l   %d4
+        bne     4b
+5:      tst.l   %d4
+        sne     %d4
+        and.l   #1,%d4
+        equal   %d4, 1, "ticks that move"
+        move.w  #0x3c8,%d0
+        move.l  #0x80000004,%d1
+        os      0x27
+        equal   %d2, 68070, "the processor"
+        move.w  #0x3c8,%d0
+        moveq   #4,%d1
+        os      0x27
+        want    164, "nobody can change that"
+        lea     (buffer,%a6),%a0
+        moveq   #16,%d1
+        os      0x1a                    | F$GModDr
+        want    0, "a copy of the directory"
+        movea.l (buffer,%a6),%a0
+        move.l  (0x30,%a0),%d3
+        equal   %d3, 0x6b65726e, "the kernel is the first in it"
+
 | Files in /nvr.
         moveq   #1,%d0
         lea     (nvr,%pc),%a0

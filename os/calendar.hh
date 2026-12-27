@@ -32,6 +32,9 @@ SOFTWARE.
 
 namespace cdi {
 
+// The clock starts at midnight of January 1st, 1995, a Sunday.
+constexpr uint32_t c_firstDay = 2449718;
+
 uint32_t julian(uint32_t year, uint32_t month, uint32_t day);
 // The year in the upper half, then the month and the day.
 uint32_t gregorian(uint32_t number);

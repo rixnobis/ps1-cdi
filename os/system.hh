@@ -292,6 +292,14 @@ class System {
     void exit(uint16_t status);
     Process* process(uint32_t id);
 
+    // globals.cpp
+    void resetGlobals();
+    void tickGlobals();
+    void listModules();
+    void describeProcess();
+    Error systemVariable();
+    Error copySystem(uint16_t code);
+
     // traps.cpp
     Error linkTrap();
     void unlinkTrap(Trap&);
@@ -469,6 +477,8 @@ class System {
     struct {
         uint32_t d0, d1, d2;
     } m_answer = {};
+    uint32_t m_globals = 0, m_descriptor = 0, m_processes = 0, m_directory = 0, m_residents = 0;  // see globals.cpp
+    uint32_t m_tick = 0;  // that these have
     uint32_t m_track = 0;     // where the CD-i track starts, all other numbers count from there
     uint32_t m_size = 0;      // of the track, in sectors
     uint32_t m_block = 0;     // the sector that the drive has next

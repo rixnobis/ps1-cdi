@@ -161,7 +161,7 @@ struct Picture final : cdi::Display::Sink {
                 if (d.plane[i].runs != 2 || !start) continue;
                 if (d.start[i][y] != cdi::Display::c_behind) end[i] = d.start[i][y];
                 if (!cdi::Guest::ok(end[i])) continue;
-                end[i] = cdi::unpackRunsPlain(end[i], unpacked[i][y], c_width, 1, cdi::Guest::low + cdi::Guest::size);
+                end[i] = cdi::unpackRunsPlain(end[i], unpacked[i][y], c_width, 1, cdi::runsLimit(end[i], c_width, 1, cdi::Guest::low + cdi::Guest::size));
             }
             // The matte flags and shares, column by column in half pixels.
             bool flag[2] = {};

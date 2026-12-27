@@ -155,6 +155,7 @@ class Renderer final : public cdi::Display::Sink {
     bool repeated(const cdi::Display&, int plane, int first, int y);
     uint16_t m_hold[2][c_rows];  // the pixel hold and repeat factors
     uint32_t m_behind[2];
+    bool m_missing = false;  // run-length lines without an end, which may still come
 
     // Groups of rows on their way to video memory. They go there in the
     // background, as soon as the GPU is done with the frame before. Every

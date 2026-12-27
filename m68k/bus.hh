@@ -57,6 +57,9 @@ struct GuestBus {
         return false;
     }
 
+    // The long at address 0, where a player has the address of the system globals.
+    static uint32_t vector;
+
     // This many bytes at both ends are not for programs. Translated code doesn't touch them, so
     // that one check of an address is good for the ones around it.
     static constexpr uint32_t c_guard = 1024;
@@ -72,7 +75,14 @@ struct GuestBus {
     static uint8_t* host(uint32_t address) { return base + address; }
 
     static uint32_t get8(uint32_t a) { return base[a ^ 1]; }
-    static uint32_t get16(uint32_t a) { return *reinterpret_cast<Word*>(base + a); }
+    // The console can't do this at an odd address, a PC doesn't mind.
+    static uint32_t even(uint32_t a) {
+#ifdef M68K_HOST
+        if (a & 1) __builtin_trap();
+#endif
+        return a;
+    }
+    static uint32_t get16(uint32_t a) { return *reinterpret_cast<Word*>(base + even(a)); }
     static uint32_t get32(uint32_t a) { return (get16(a) << 16) | get16(a + 2); }
     static void put8(uint32_t a, uint32_t v) {
         mark(a);
@@ -80,7 +90,7 @@ struct GuestBus {
     }
     static void put16(uint32_t a, uint32_t v) {
         mark(a);
-        *reinterpret_cast<Word*>(base + a) = v;
+        *reinterpret_cast<Word*>(base + even(a)) = v;
     }
     static void put32(uint32_t a, uint32_t v) {
         put16(a, v >> 16);
@@ -91,6 +101,7 @@ struct GuestBus {
 // The whole 24-bit address space, for the instruction tests on a PC.
 struct FlatBus {
     static uint8_t memory[1 << 24];
+    static constexpr uint32_t vector = 0;
 
     static bool ok(uint32_t) { return true; }
     static uint32_t get8(uint32_t a) { return memory[(a & 0xffffff) ^ 1]; }

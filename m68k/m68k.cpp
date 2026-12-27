@@ -74,6 +74,18 @@ constexpr uint32_t c_shift = 32 - 8 * SZ;
 template <int SZ>
 constexpr uint32_t c_mask = 0xffffffffu >> c_shift<SZ>;
 
+// The vectors are there on a player, and programs do read through a pointer that is null. What
+// they find there is not known, but for the first one; here it is zero.
+__attribute__((noinline)) uint32_t outside(State& s, uint32_t a, uint32_t vector) {
+    if (a < 4) return vector << 8 * a;
+    if (a < 0x400) {
+        s.low = a + 1;
+    } else {
+        s.halt(Stop::BadRead, a);
+    }
+    return 0;
+}
+
 template <typename Bus>
 struct Core {
     State& s;
@@ -86,14 +98,7 @@ struct Core {
             return 0;
         }
         if (!Bus::ok(a)) {
-            // The vectors are there on a player, and programs do read through a pointer that is
-            // null. What they find there is not known; here it is zero.
-            if (a < 0x400) {
-                s.low = a + 1;
-            } else {
-                s.halt(Stop::BadRead, a);
-            }
-            return 0;
+            return outside(s, a, Bus::vector) >> c_shift<SZ>;
         }
         if constexpr (SZ == 1) return Bus::get8(a);
         if constexpr (SZ == 2) return Bus::get16(a);
@@ -963,7 +968,7 @@ Stop run(State& s, int32_t count) {
 }
 
 template Stop run<GuestBus>(State&, int32_t);
-uint32_t GuestBus::low, GuestBus::size;
+uint32_t GuestBus::low, GuestBus::size, GuestBus::vector;
 uint8_t GuestBus::written[GuestBus::c_blocks];
 #ifdef M68K_HOST
 uint8_t* GuestBus::base;

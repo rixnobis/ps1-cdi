@@ -33,8 +33,6 @@ namespace cdi {
 
 namespace {
 
-// The clock starts at midnight of January 1st, 1995, a Sunday.
-constexpr uint32_t c_start = 2449718;
 
 uint32_t clock(uint32_t seconds) { return (seconds / 3600) << 16 | (seconds / 60 % 60) << 8 | seconds % 60; }
 uint32_t seconds(uint32_t time) { return (time >> 16 & 255) * 3600 + (time >> 8 & 255) * 60 + (time & 255); }
@@ -77,7 +75,7 @@ uint32_t System::moduleCrc(uint32_t at, uint32_t size, uint32_t crc) {
 uint16_t System::time() {
     auto& d = m_cpu.d;
     const uint32_t format = d[0] & 0xffff, now = m_platform.ticks(), second = now / 100 % 86400;
-    const uint32_t day = c_start + now / 8640000;
+    const uint32_t day = c_firstDay + now / 8640000;
     if (format > 3) return error::IllegalParameter;
     d[0] = format & 1 ? second : clock(second);
     d[1] = format & 1 ? day : gregorian(day);
@@ -310,7 +308,7 @@ uint16_t System::alarm() {
             const uint32_t day = function == AtDate ? julian(d[4] >> 16, month, d[4] & 255) : d[4];
             const uint32_t second = function == AtDate ? seconds(d[3]) : d[3];
             // One that is far away never comes.
-            l.due = day < c_start ? now : day - c_start > 200 ? now + 0x7fffffff : (day - c_start) * 8640000 + second * 100;
+            l.due = day < c_firstDay ? now : day - c_firstDay > 200 ? now + 0x7fffffff : (day - c_firstDay) * 8640000 + second * 100;
         }
         l.owner = m_self.id;
         l.signal = d[2];
