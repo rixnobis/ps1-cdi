@@ -178,7 +178,12 @@ System::Status System::run(int32_t instructions) {
         if (e == c_again) return Status::Waiting;
         if (e) {
             m_stopped = true;
-            m_platform.note(Line<64>().text("Can't start a program from the disc: error ").dec(e).c_str());
+            m_platform.note(e == error::WrongType        ? "There is no CD-i track on this disc."
+                            : m_mount == Mount::Search   ? "This disc has no CDI.IMG."
+                            : m_mount != Mount::Done     ? "The disc can't be read."
+                            : e == error::PathNotFound   ? "The program is not on the disc."
+                                                         : "The program can't be started.");
+            m_platform.note(Line<32>().text("error ").dec(e).c_str());
             return Status::Stopped;
         }
         m_self.wait = Wait::Nothing;

@@ -108,15 +108,18 @@ make -C ps1-cdi/host
 ps1-cdi/host/out/run -v ps1-cdi/tests/hello.mod
 ```
 
-A disc that has the CD-i track itself, as one for a player has, doesn't start a PlayStation. In PCSX-Redux the loader can be started
-from outside then, made with `DISC=1`:
+A disc that has the CD-i track itself, as one for a player has, doesn't start a PlayStation. In
+[PCSX-Redux](https://github.com/pcsx-redux/pcsx-redux) the loader can be started from outside then. Take `cdi.ps-exe` from the releases
+here, or make it with `DISC=1`:
 
 ```
-pcsx-redux -iso disc.cue -loadexe ps1/cdi.ps-exe -run
+pcsx-redux -iso disc.cue -loadexe cdi.ps-exe -run
 ```
 
-The `.cue` has to say `MODE2/2352` for the track. When a program wants something that is not there, the loader stops, and
-the first lines on the screen say what: the name of the system call with its numbers, or the group and number of a function.
+or open the image with `File` / `Open Disk Image` and then the loader with `File` / `Open Binary`. The image has to be a `.bin` of whole
+sectors, 2352 bytes each, alone or with its `.cue`; a CHD is not read. If its `.cue` says `CDI/2352` for a track, change that to `MODE2/2352`. When a program wants something that is not there,
+the loader stops, and the first lines on the screen say what: the name of the system call with its numbers, or the group and
+number of a function. `cdi-trace.ps-exe` prints every system call before that, on the debug output.
 
 ## Layout
 
