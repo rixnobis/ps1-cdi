@@ -11,7 +11,7 @@ It is early. What works today, checked on a SCPH-1001:
 - memory, time, sleep, the terminal (text on the screen and on the debug output), and files in `/nvr`, which are kept
   in memory and lost at power-off;
 - pictures made with the display control calls (`SS_DC`): both planes, 7 and 8 bits per pixel, the colors, color keys,
-  mixing, line control tables with links, and the `line_event` event;
+  mixing, line control tables, and the `line_event` event;
 - controllers as the player's pointing devices, one for each port;
 - the [controller test](https://github.com/TwBurn/cdi-debugcontrol) by TwBurn, at the full 60 fields per second;
 - three of the examples of [clang-retro/cdi-sdk](https://github.com/clang-retro/cdi-sdk): `hello`, `sysinfo`, and

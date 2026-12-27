@@ -107,7 +107,8 @@ const struct {
     {0x06, "SS_EOF"},   {0x0e, "SS_DevNm"}, {0x0f, "SS_FD"},    {0x1a, "SS_SSig"},  {0x1b, "SS_Relea"},
     {0x1c, "SS_Attr"},  {0x20, "SS_FDInf"}, {0x2c, "SS_Path"},  {0x2d, "SS_Play"},  {0x31, "SS_Abort"},
     {0x32, "SS_CDDA"},  {0x33, "SS_Pause"}, {0x36, "SS_Stop"},  {0x37, "SS_Cont"},  {0x3a, "SS_ReadToc"},
-    {0x3b, "SS_SM"},    {0x52, "SS_GC"},    {0x56, "SS_DC"},    {0x59, "SS_PT"},
+    {0x3b, "SS_SM"},    {0x51, "SS_DM"},    {0x52, "SS_GC"},    {0x53, "SS_RG"},
+    {0x55, "SS_DR"},       {0x56, "SS_DC"},    {0x57, "SS_CO"},    {0x59, "SS_PT"},
 };
 
 }  // namespace

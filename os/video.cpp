@@ -26,8 +26,9 @@ SOFTWARE.
 
 // The video device: I$SetStt with SS_DC (display control) and SS_GC (graphics
 // cursor), and the pointing devices, SS_PT. What the functions do is in the
-// Green Book, chapter VII.2.3. It does not give their numbers; these are the
-// ones that the CD-i library in TwBurn/cdi-debugcontrol's program passes.
+// Green Book, chapter VII.2.3. It does not give their numbers. The ones
+// here are what TwBurn/cdi-debugcontrol's program passes when it runs. The
+// functions that no program has called yet are written, but have no number.
 
 #include "os/system.hh"
 #include "os/text.hh"
@@ -38,24 +39,26 @@ namespace {
 
 enum {
     DC_CrFCT = 0,
-    DC_RdFCT = 1,
     DC_WrFCT = 2,
-    DC_RdFI = 3,
-    DC_WrFI = 4,
-    DC_DlFCT = 5,
     DC_CrLCT = 6,
-    DC_RdLCT = 7,
-    DC_WrLCT = 8,
-    DC_RdLI = 9,
     DC_WrLI = 10,
-    DC_DlLCT = 11,
     DC_FLnk = 12,
-    DC_LLnk = 13,
     DC_Exec = 14,
     DC_Intl = 15,
     DC_NOP = 16,
-    DC_Relea = 18,
     DC_SetCmp = 19,
+
+    // Not seen yet: d2.w can't have these values.
+    DC_RdFCT = 0x10000,
+    DC_RdFI,
+    DC_WrFI,
+    DC_DlFCT,
+    DC_RdLCT,
+    DC_WrLCT,
+    DC_RdLI,
+    DC_DlLCT,
+    DC_LLnk,
+    DC_Relea,
 
     GC_Hide = 2,
 
