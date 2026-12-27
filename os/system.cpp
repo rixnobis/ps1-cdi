@@ -131,6 +131,7 @@ void System::note(const char* text) {
 uint32_t System::signature(uint16_t code) const {
     const auto mix = [](uint32_t h, uint32_t v) { return (h ^ v) * 0x01000193 ^ h >> 15; };
     uint32_t h = mix(0x811c9dc5, code);
+    if (code & c_libraryCall) return mix(mix(h, m_cpu.d[0]), m_cpu.d[1]);
     const CallInfo* info = callInfo(code);
     if (!info) return h;
     // What is in the other registers doesn't matter to these.
@@ -148,6 +149,33 @@ uint32_t System::signature(uint16_t code) const {
     return h;
 }
 
+// Before a call.
+void System::traceCall(uint16_t code) {
+    const uint32_t h = signature(code);
+    m_same = m_seen;
+    m_quiet = false;
+    for (auto& s : m_seen) {
+        if (s.used && s.call == h) {
+            m_quiet = true;
+            m_same = &s;
+            break;
+        }
+        if (s.used < m_same->used) m_same = &s;
+    }
+    if (m_quiet) {
+        m_hidden++;
+    } else {
+        describe(code);
+        m_same->call = h;
+        m_same->result = 0;
+    }
+    m_same->used = ++m_seenCount;
+    for (int i = 0; i < 8; i++) {
+        m_before[i] = m_cpu.d[i];
+        m_before[i + 8] = m_cpu.a[i];
+    }
+}
+
 // What a call has changed, if anything.
 void System::describeResult(uint16_t e) {
     uint32_t h = e + 1;
@@ -160,8 +188,10 @@ void System::describeResult(uint16_t e) {
     if (m_quiet && last == h) return;
     if (m_quiet) {  // another answer than before
         if (m_hidden) m_hidden--;
+        char name[12];
+        libraryName(m_self.call & 0xfff, name);
         const CallInfo* info = callInfo(m_self.call);
-        note(Line<64>().hex(m_self.call, 2).put(' ').text(info ? info->name : "?").text(" as before").c_str());
+        note(Line<64>().hex(m_self.call & 0xfff, 2).put(' ').text(m_self.call & c_libraryCall ? name : info ? info->name : "?").text(" as before").c_str());
     }
     Line<120> line;
     line.text("  ->");
@@ -196,6 +226,7 @@ uint16_t System::without(const char* name, uint32_t function) {
 
 // One line with the name of a call and its arguments.
 void System::describe(uint16_t code) {
+    if (code & c_libraryCall) return describeLibrary(code & 0xfff);
     Line<160> line;
     const CallInfo* info = callInfo(code);
     if (!info) {
@@ -301,7 +332,7 @@ System::Status System::step(int32_t& instructions) {
     }
     if (m_self.wait == Wait::Call) {
         m_self.wait = Wait::Nothing;
-        finish(dispatch(m_self.call));
+        finish(m_self.call & c_libraryCall ? library(m_self.call & 0xfff) : dispatch(m_self.call));
         if (m_stopped) return Status::Stopped;
         if (m_self.wait != Wait::Nothing) return Status::Waiting;
     }
@@ -340,36 +371,13 @@ System::Status System::step(int32_t& instructions) {
         if (m_cpu.trap != 0) {
             trapped();
             if (m_stopped) return Status::Stopped;
+            if (m_self.wait != Wait::Nothing) return Status::Waiting;
             continue;
         }
         const uint16_t code = Guest::get16(m_cpu.pc);
         m_cpu.pc += 2;
         m_calls++;
-        if (m_trace) {
-            const uint32_t h = signature(code);
-            m_same = m_seen;
-            m_quiet = false;
-            for (auto& s : m_seen) {
-                if (s.used && s.call == h) {
-                    m_quiet = true;
-                    m_same = &s;
-                    break;
-                }
-                if (s.used < m_same->used) m_same = &s;
-            }
-            if (m_quiet) {
-                m_hidden++;
-            } else {
-                describe(code);
-                m_same->call = h;
-                m_same->result = 0;
-            }
-            m_same->used = ++m_seenCount;
-            for (int i = 0; i < 8; i++) {
-                m_before[i] = m_cpu.d[i];
-                m_before[i + 8] = m_cpu.a[i];
-            }
-        }
+        if (m_trace) traceCall(code);
         m_self.call = code;
         m_progress = 0;
         m_boot.kind = Kind::Closed;

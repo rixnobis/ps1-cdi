@@ -26,26 +26,15 @@ SOFTWARE.
 // The smaller calls of the kernel, chapter 1 of the OS-9/68000 system calls manual: dates, names,
 // bit maps, checksums, a look at memory, and alarms.
 
+#include "os/calendar.hh"
 #include "os/system.hh"
 
 namespace cdi {
 
 namespace {
 
-// The clock starts at midnight of January 1st, 1995, a Sunday. OS-9 lets a Julian day begin at the
-// midnight before the astronomers' noon, so its numbers are one less.
+// The clock starts at midnight of January 1st, 1995, a Sunday.
 constexpr uint32_t c_start = 2449718;
-
-uint32_t julian(uint32_t year, uint32_t month, uint32_t day) {
-    const uint32_t a = (14 - month) / 12, y = year + 4800 - a, m = month + 12 * a - 3;
-    return day + (153 * m + 2) / 5 + 365 * y + y / 4 - y / 100 + y / 400 - 32045 - 1;
-}
-
-uint32_t gregorian(uint32_t number) {
-    const uint32_t a = number + 1 + 32044, b = (4 * a + 3) / 146097, c = a - 146097 * b / 4;
-    const uint32_t d = (4 * c + 3) / 1461, e = c - 1461 * d / 4, m = (5 * e + 2) / 153;
-    return (100 * b + d - 4800 + m / 10) << 16 | (m + 3 - 12 * (m / 10)) << 8 | (e - (153 * m + 2) / 5 + 1);
-}
 
 uint32_t clock(uint32_t seconds) { return (seconds / 3600) << 16 | (seconds / 60 % 60) << 8 | seconds % 60; }
 uint32_t seconds(uint32_t time) { return (time >> 16 & 255) * 3600 + (time >> 8 & 255) * 60 + (time & 255); }
@@ -64,6 +53,17 @@ bool nameCharacter(char c) {
 }
 
 }  // namespace
+
+uint32_t julian(uint32_t year, uint32_t month, uint32_t day) {
+    const uint32_t a = (14 - month) / 12, y = year + 4800 - a, m = month + 12 * a - 3;
+    return day + (153 * m + 2) / 5 + 365 * y + y / 4 - y / 100 + y / 400 - 32045 - 1;
+}
+
+uint32_t gregorian(uint32_t number) {
+    const uint32_t a = number + 1 + 32044, b = (4 * a + 3) / 146097, c = a - 146097 * b / 4;
+    const uint32_t d = (4 * c + 3) / 1461, e = c - 1461 * d / 4, m = (5 * e + 2) / 153;
+    return (100 * b + d - 4800 + m / 10) << 16 | (m + 3 - 12 * (m / 10)) << 8 | (e - (153 * m + 2) / 5 + 1);
+}
 
 uint32_t System::moduleCrc(uint32_t at, uint32_t size, uint32_t crc) {
     while (size--) {

@@ -108,4 +108,13 @@ class Real {
     uint64_t m_bits = 0;
 };
 
+// A number that a program has as text.
+struct Number {
+    bool negative, floating;  // with a point or an exponent
+    bool large;               // more than 32 bits before both
+    uint32_t whole;
+    Real real;
+    Real::Trouble trouble;
+};
+
 }  // namespace cdi

@@ -213,6 +213,7 @@ class System {
     Error dispatch(uint16_t code);
     void finish(Error);
     void describe(uint16_t code);
+    void traceCall(uint16_t code);
     void note(const char* line);
     uint32_t signature(uint16_t code) const;
     Status step(int32_t& instructions);
@@ -297,10 +298,47 @@ class System {
     void unlinkTraps(Process&);
     bool push(uint32_t code, uint32_t pc);
     void trapped();
+    void stopTrap(uint32_t function);
 
     // math.cpp
     bool math(uint32_t function);
-    Error number(bool sign, bool point, struct Number&);
+    Error number(bool sign, bool point, struct Number&, uint32_t end = 0xffffffff);
+
+    // library.cpp
+    static constexpr uint16_t c_libraryCall = 0x1000;  // in Process::call, with the function
+    struct Printer;
+    uint32_t libraryData();
+    Error library(uint32_t function);
+    Error libraryCall(uint32_t function, uint32_t& result);
+    void describeLibrary(uint32_t function);
+    static void libraryName(uint32_t function, char* out);
+    uint32_t argument(unsigned n);
+    Error request(uint16_t code, uint32_t d0, uint32_t d1, uint32_t a0 = 0, uint32_t d2 = 0);
+    uint32_t longAt(uint32_t at) const;     // zero where there is no memory
+    uint8_t character(uint32_t at) const;  // too
+    void setErrno(uint16_t e);
+    uint32_t obtain(uint32_t size);
+    void putBack(uint32_t at, uint32_t size, bool toSystem);
+    uint32_t resizeMemory(uint32_t at, uint32_t from, uint32_t to);
+    uint32_t block(uint32_t size);
+    uint32_t memoryOf(uint32_t at);
+    bool isStream(uint32_t f) const;
+    uint32_t streamPath(uint32_t f, uint32_t standard) const;
+    void streamFlag(uint32_t f, uint16_t flag);
+    uint32_t streamDrop(uint32_t f);
+    Error streamFill(uint32_t f);
+    Error streamRead(uint32_t f, uint32_t to, uint32_t count, bool line);
+    Error streamWrite(uint32_t f, uint32_t from, uint32_t count);
+    Error seekPath(uint32_t path, uint32_t offset, uint32_t from);
+    Error openStream(uint32_t name, uint32_t action, uint16_t& flags);
+    Error appendFile(uint32_t name, uint32_t mode);
+    Error makeFile(uint32_t name, uint32_t mode, uint32_t attributes);
+    Error closeStream(uint32_t f);
+    void print(Printer& out, uint32_t control, unsigned next);
+    int scan(uint32_t& at, uint32_t end, uint32_t control, unsigned next);
+    uint32_t brokenTime(int32_t t, uint32_t to);
+    int32_t calendarTime(uint32_t from);
+    uint32_t dateText(uint32_t from);
 
     // services.cpp
     static uint32_t moduleCrc(uint32_t at, uint32_t size, uint32_t crc);
@@ -426,6 +464,11 @@ class System {
     bool m_streaming = false, m_slow = false;
     Play m_play = {};
     uint32_t m_progress = 0;  // how far it is
+    uint32_t m_work = 0;      // the same for a function of the C library, which may need several calls
+    uint32_t m_library = 0, m_arguments = 0;  // of that function: the data of the module, and the third argument
+    struct {
+        uint32_t d0, d1, d2;
+    } m_answer = {};
     uint32_t m_track = 0;     // where the CD-i track starts, all other numbers count from there
     uint32_t m_size = 0;      // of the track, in sectors
     uint32_t m_block = 0;     // the sector that the drive has next

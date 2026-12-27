@@ -64,6 +64,10 @@ uint16_t System::linkTrap() {
     if (!module) {
         trap.kind = same(name, "math") ? Trap::Math : same(name, "cio") ? Trap::Library : Trap::None;
         if (trap.kind != Trap::None) {
+            if (trap.kind == Trap::Library && !(trap.data = libraryData())) {
+                trap.kind = Trap::None;
+                return error::MemoryFull;
+            }
             m_cpu.a[0] = end;
             m_cpu.a[1] = m_cpu.a[2] = 0;
             return 0;
@@ -105,10 +109,8 @@ uint16_t System::linkTrap() {
 }
 
 void System::unlinkTrap(Trap& trap) {
-    if (trap.kind == Trap::Module) {
-        if (trap.data) release(trap.data);
-        unlink(trap.module);
-    }
+    if (trap.data) release(trap.data);
+    if (trap.kind == Trap::Module) unlink(trap.module);
     trap = {};
 }
 
@@ -146,15 +148,38 @@ void System::trapped() {
         m_cpu.pc += 2;
         return;
     }
+    if (trap.kind == Trap::Library && function < c_libraryCall) {
+        m_cpu.pc += 2;
+        m_self.call = c_libraryCall | function;
+        m_calls++;
+        if (m_trace) traceCall(m_self.call);
+        m_progress = m_work = 0;
+        finish(library(function));
+        return;
+    }
     // A program can link a handler when it needs it for the first time.
     const uint32_t routine = Guest::get32(m_self.module + M_Default);
     if (trap.kind == Trap::None && routine) {
         if (push(function << 16 | (32 + number), m_cpu.pc + 2)) m_cpu.pc = m_self.module + routine;
         return;
     }
+    stopTrap(function);
+}
+
+// For a function that is not there.
+void System::stopTrap(uint32_t function) {
+    const auto kind = m_self.trap[m_cpu.trap].kind;
+    char name[12];
+    libraryName(function, name);
     Line<80> line;
-    line.text(trap.kind == Trap::Math ? "the math module" : trap.kind == Trap::Library ? "the C library module" : "a trap without a handler");
-    stop(line.text(", trap #").dec(number).text(", function ").hex(function, 4).c_str());
+    line.text(kind == Trap::Math ? "the math module" : kind == Trap::Library ? "the C library module" : "a trap without a handler");
+    line.text(", trap #").dec(m_cpu.trap).text(", function ").hex(function, 4);
+    if (kind == Trap::Library) line.put(' ').text(name);
+    stop(line.c_str());
+    line = {};
+    line.text("  sp");
+    for (int i = 0; i < 4; i++) line.put(' ').hex(longAt(m_cpu.a[7] + i * 4), 8);
+    note(line.c_str());
 }
 
 }  // namespace cdi

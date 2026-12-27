@@ -27,6 +27,9 @@ It is early. What works today, checked on a SCPH-1001 if not said otherwise:
   their names (`F$Load`, `F$Link`, `F$UnLoad`), where the higher revision of two replaces the other. Two foxes take turns that
   way (`tests/family.py`). Processes that run at the same time are not there;
 - trap handlers that a program brings itself (`F$TLink`, `tests/traps.s`), linked at the start or by the first call;
+- the C library module of the player, `cio`: files with and without a buffer, the `printf` and `scanf` families, `malloc` and its
+  relatives, time and dates. `tests/cio.s` checks 93 things about it, 9 of them with files on a disc, those in PCSX-Redux only. Eight functions
+  of its 70 are missing, the ones for directories, `os9exec` and `modloadp`. A program that calls one of them stops with its name;
 - signals and a routine of the program that takes them, alarms, events, and the kernel's smaller calls: `tests/calls.s` checks 72 things about those, line control tables, and files in `/nvr`;
 - memory, time, sleep, the terminal (text on the screen and on the debug output), and files in `/nvr`, which are kept
   in memory and lost at power-off;
@@ -81,7 +84,7 @@ from what the decoder on a PC makes of them, after the best short filter for the
 notes, most at 18900 Hz: 1 dB at 2 to 4 kHz, 4 dB up to 7 kHz.
 
 Not there yet: RGB pictures, the drawing calls
-(`SS_DM`, `SS_DR`), CD audio, the error maps of `SS_Play`, the `math` and `cio` modules of the
+(`SS_DM`, `SS_DR`), CD audio, the error maps of `SS_Play`, the `math` module of the
 player, and the timing of its CPU. There is no commercial disc here to test with: expect one to stop at something that is missing.
 
 ## Building

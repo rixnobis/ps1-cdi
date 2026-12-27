@@ -33,44 +33,10 @@ SOFTWARE.
 
 namespace cdi {
 
-#ifndef MATH_BY_ORDER
-bool System::math(uint32_t) { return false; }
-#else
-
-namespace {
-
-// In the order of the manual's tables.
-enum class Function : uint8_t {
-    None,
-    LMul, UMul, LDiv, LMod, UDiv, UMod,
-    FAdd, FInc, FSub, FDec, FMul, FDiv, FCmp, FNeg,
-    DAdd, DInc, DSub, DDec, DMul, DDiv, DCmp, DNeg,
-    AtoN, AtoL, AtoU, AtoF, AtoD,
-    LtoA, UtoA, FtoA, DtoA,
-    LtoF, LtoD, UtoF, UtoD, FtoL, DtoL, FtoU, DtoU, FtoD, DtoF, FTrn, DTrn, FInt, DInt, DNrm,
-    Sin, Cos, Tan, Asn, Acs, Atn, Log, Log10, Sqrt, Exp, Power,
-};
-
-// Which number behind the TRAP is which function is not in the manual, and not known yet. So a
-// program that calls one stops with that number and the registers, and nothing of this is in the
-// loader. For the test: a made-up numbering.
-constexpr Function known(uint32_t number) { return number <= uint32_t(Function::Power) ? Function(number) : Function::None; }
-
-}  // namespace
-
-// A number in the program's memory.
-struct Number {
-    bool negative, floating;  // with a point or an exponent
-    bool large;               // more than 32 bits before both
-    uint32_t whole;
-    Real real;
-    Real::Trouble trouble;
-};
-
-// Reads the number at a0, which is behind it then.
-uint16_t System::number(bool sign, bool point, Number& n) {
+// Reads the number at a0, which is behind it then, as far as `end`.
+uint16_t System::number(bool sign, bool point, Number& n, uint32_t end) {
     uint32_t at = m_cpu.a[0];
-    const auto next = [&]() { return range(at, 1) ? Guest::get8(at) : 0; };
+    const auto next = [&]() { return at < end && range(at, 1) ? Guest::get8(at) : 0; };
     const auto digit = [&]() { return next() >= '0' && next() <= '9'; };
     n = {};
     if (sign && (next() == '-' || next() == '+')) n.negative = next() == '-', at++;
@@ -109,6 +75,31 @@ uint16_t System::number(bool sign, bool point, Number& n) {
     m_cpu.a[0] = at;
     return 0;
 }
+
+#ifndef MATH_BY_ORDER
+bool System::math(uint32_t) { return false; }
+#else
+
+namespace {
+
+// In the order of the manual's tables.
+enum class Function : uint8_t {
+    None,
+    LMul, UMul, LDiv, LMod, UDiv, UMod,
+    FAdd, FInc, FSub, FDec, FMul, FDiv, FCmp, FNeg,
+    DAdd, DInc, DSub, DDec, DMul, DDiv, DCmp, DNeg,
+    AtoN, AtoL, AtoU, AtoF, AtoD,
+    LtoA, UtoA, FtoA, DtoA,
+    LtoF, LtoD, UtoF, UtoD, FtoL, DtoL, FtoU, DtoU, FtoD, DtoF, FTrn, DTrn, FInt, DInt, DNrm,
+    Sin, Cos, Tan, Asn, Acs, Atn, Log, Log10, Sqrt, Exp, Power,
+};
+
+// Which number behind the TRAP is which function is not in the manual, and not known yet. So a
+// program that calls one stops with that number and the registers, and nothing of this is in the
+// loader. For the test: a made-up numbering.
+constexpr Function known(uint32_t number) { return number <= uint32_t(Function::Power) ? Function(number) : Function::None; }
+
+}  // namespace
 
 // Does the function if it is known, and leaves the flags as the manual has them. Where that says
 // they are undefined, they go by the result.
