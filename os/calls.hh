@@ -45,6 +45,7 @@ enum : uint16_t {
     Time = 0x15,
     RTE = 0x1e,
     TLink = 0x21,
+    SetSys = 0x27,
     SRqMem = 0x28,
     SRtMem = 0x29,
     Event = 0x53,

@@ -24,7 +24,7 @@ SOFTWARE.
 
 */
 
-// Paths: the terminal, and the files of /nvr, which live in memory. The
+// Paths: the terminal, the video and pointing devices, and the files of /nvr, which live in memory. The
 // current directory is the disc, which nothing can be opened on yet.
 
 #include "os/system.hh"
@@ -50,6 +50,23 @@ void System::resetPaths() {
     for (auto& p : m_paths) p = {};
     for (int i = 0; i < 3; i++) m_paths[i] = {Kind::Terminal, c_read | c_write, 0, 0};
     for (auto& f : m_files) f = {};
+
+    // The configuration status descriptor, which programs read to find the
+    // devices. The format is in appendix VII.2.6 of the Green Book, where only
+    // /nvr has a fixed name.
+    const char* const csd[] = {
+        "0:cdrtos:RV=\"1.1\":\r3:/vid:LI=\"", m_lines == 280 ? "625" : "525", "\":TV:\r4:/nvr:SZ#8:\r",
+        "5:/ptr1:CL=\"c\":\r5:/ptr2:CL=\"c\":\r",
+    };
+    File& f = m_files[0];
+    f.used = true;
+    for (int i = 0; i < 3; i++) f.name[i] = "csd"[i];
+    f.room = 256;
+    f.at = allocate(f.room);
+    if (!f.at) return;
+    for (const char* part : csd) {
+        while (*part) Guest::put8(f.at + f.size++, *part++);
+    }
 }
 
 System::Path* System::path() {
@@ -149,6 +166,11 @@ uint16_t System::open(bool create) {
     Path fresh = {Kind::Closed, mode, 0, 0};
     if (same("/term", name) || same("/t2", name)) {
         fresh.kind = Kind::Terminal;
+    } else if (same("/vid", name)) {
+        fresh.kind = Kind::Video;
+    } else if (same("/ptr1", name) || same("/ptr2", name)) {
+        fresh.kind = Kind::Pointer;
+        fresh.file = name[4] - '1';
     } else if (same("/nvr/", name, true)) {
         if (mode & c_directory) return error::PathNotFound;
         int found = findFile(name + 5);
@@ -223,6 +245,10 @@ uint16_t System::write(bool line) {
             if (Guest::get8(from + i) == '\r') count = i + 1;
         }
     }
+    if (p.kind == Kind::Video || p.kind == Kind::Pointer) {
+        stop("text on the video device is not there yet");
+        return 0;
+    }
     if (p.kind == Kind::Terminal) {
         char buffer[64];
         unsigned n = 0;
@@ -257,7 +283,11 @@ uint16_t System::getStat() {
             return 0;
         case stat::DevNm: {
             if (!range(to, 32)) return error::IllegalParameter;
-            const char* name = file ? "nvr" : "term";
+            const char* name = file                       ? "nvr"
+                               : p.kind == Kind::Terminal ? "term"
+                               : p.kind == Kind::Video    ? "vid"
+                               : p.file                   ? "ptr2"
+                                                          : "ptr1";
             for (int i = 0; i < 32; i++) Guest::put8(to + i, *name ? *name++ : 0);
             return 0;
         }
@@ -281,6 +311,9 @@ uint16_t System::getStat() {
             for (uint32_t i = 0; i < count; i++) Guest::put8(to + i, i < 16 ? fd[i] : 0);
             return 0;
         }
+        case stat::PT:
+            if (p.kind == Kind::Pointer) return pointer(p, false);
+            break;
     }
     return error::UnknownService;
 }
@@ -299,6 +332,15 @@ uint16_t System::setStat() {
             f.size = size;
             return 0;
         }
+        case stat::DC:
+            if (p.kind == Kind::Video) return displayControl();
+            break;
+        case stat::GC:
+            if (p.kind == Kind::Video) return cursorControl();
+            break;
+        case stat::PT:
+            if (p.kind == Kind::Pointer) return pointer(p, true);
+            break;
     }
     return error::UnknownService;
 }

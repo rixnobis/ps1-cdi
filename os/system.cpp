@@ -58,12 +58,13 @@ uint16_t System::load(const uint8_t* module, uint32_t fileSize, const char* para
     if (be16(module + 0x12) != 0x0101) return error::NonExecutable;
 
     m_cpu = {};
-    m_fields = m_calls = m_exitCode = 0;
+    m_calls = m_exitCode = 0;
     m_signalHandler = 0;
     m_wait = Wait::Nothing;
     m_stopped = m_exited = false;
     resetMemory();
     resetPaths();
+    resetVideo();
 
     m_module = allocate(size);
     if (!m_module) return error::MemoryFull;
@@ -208,6 +209,11 @@ System::Status System::run(int32_t instructions) {
         if ((int32_t)(m_platform.ticks() - m_until) < 0) return Status::Waiting;
         m_wait = Wait::Nothing;
     }
+    if (m_wait == Wait::Event) {
+        if (!m_event) return Status::Waiting;
+        m_cpu.d[1] = 1;
+        m_wait = Wait::Nothing;
+    }
     while (true) {
         const m68k::Stop why = m68k::run<Guest>(m_cpu, instructions);
         if (why == m68k::Stop::Budget) return Status::Running;
@@ -278,6 +284,17 @@ uint16_t System::dispatch(uint16_t code) {
         }
         case call::SRtMem:
             return release(a[2]) ? 0 : error::IllegalParameter;
+        case call::Event:
+            return event();
+        case call::SetSys:
+            // Variables of the kernel, by offset. The C library's malloc reads
+            // this one and rounds it up to a count of its blocks: it has to be
+            // the smallest size of an allocation.
+            if ((d[0] & 0xffff) == 0x7c && (d[1] & 0x80000000)) {
+                d[2] = 16;
+                return 0;
+            }
+            break;
         case call::Link:
             return error::ModuleNotFound;
         case call::Dup:

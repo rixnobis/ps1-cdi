@@ -24,8 +24,10 @@ SOFTWARE.
 
 */
 
-// Runs a CD-i program module on a PC: run [-v] <module> [parameters]
-// -v prints every system call.
+// Runs a CD-i program module on a PC: run [options] <module> [parameters]
+//   -v          print every system call
+//   -p <n> <f>  after n fields, write the picture to f (PPM) and end
+//   -b <n>      hold these buttons of the first controller, and move it right
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,16 +51,84 @@ struct Pc final : cdi::Platform {
         if (!m_start) m_start = t.tv_sec;
         return (t.tv_sec - m_start) * 100 + t.tv_nsec / 10000000;
     }
+    uint32_t pointer(unsigned device, int& dx, int&) override {
+        if (device || !m_buttons) return 0;
+        dx = 8;
+        return m_buttons;
+    }
     time_t m_start = 0;
+    uint32_t m_buttons = 0;
+};
+
+// Draws the slow and plain way, as a reference.
+struct Picture final : cdi::Display::Sink {
+    static constexpr int c_width = 384;
+    uint8_t rgb[cdi::Display::c_maxLines][c_width][3];
+    int runs = 0;
+
+    void lines(const cdi::Display& d, int first, int last) override {
+        runs++;
+        for (int y = first; y <= last; y++) {
+            for (int x = 0; x < c_width; x++) {
+                int c[3];
+                const int bright = (d.backdrop & 8) ? 219 : 110;
+                for (int i = 0; i < 3; i++) c[i] = (d.backdrop & (4 >> i)) ? bright : 0;
+                for (int n = 0; n < 2; n++) {
+                    const int back = n == 0;
+                    const int i = back != d.frontB ? 1 : 0;
+                    uint32_t v;
+                    if (!pixel(d, i, y, x, v)) continue;
+                    for (int k = 0; k < 3; k++) {
+                        int s = (int)((v >> (16 - 8 * k)) & 0xff) - 16;
+                        s = s * d.plane[i].factor / 63;
+                        c[k] = d.mix && !back ? c[k] + s : s;
+                    }
+                }
+                for (int k = 0; k < 3; k++) {
+                    const int s = c[k] * 255 / 219;
+                    rgb[y][x][k] = s < 0 ? 0 : s > 255 ? 255 : s;
+                }
+            }
+        }
+    }
+    static bool pixel(const cdi::Display& d, int i, int y, int x, uint32_t& v) {
+        const auto& p = d.plane[i];
+        const uint32_t at = d.start[i][y];
+        if (!at || p.coding == cdi::Display::Off || p.transparency == 0) return false;
+        uint32_t index = cdi::Guest::get8(at + x / p.repeat);
+        if (p.coding == cdi::Display::Clut7) index = (index & 127) | (i << 7);
+        v = d.clut[index];
+        const bool key = (((v ^ p.key) & ~p.mask) & 0xfcfcfc) == 0;
+        if (p.transparency == 1 && key) return false;
+        if (p.transparency == 9 && !key) return false;
+        return true;
+    }
+    bool save(const char* name, int height) {
+        FILE* f = fopen(name, "wb");
+        if (!f) return false;
+        fprintf(f, "P6 %d %d 255\n", c_width, height);
+        fwrite(rgb, c_width * 3, height, f);
+        return fclose(f) == 0;
+    }
 };
 
 }  // namespace
 
 int main(int argc, char** argv) {
     int arg = 1;
-    const bool verbose = argc > 1 && !strcmp(argv[1], "-v");
-    if (verbose) arg++;
-    if (arg >= argc) return fprintf(stderr, "usage: run [-v] <module> [parameters]\n"), 2;
+    bool verbose = false;
+    int fields = 0;
+    const char* picture = nullptr;
+    static Pc pc;
+    for (; arg < argc && argv[arg][0] == '-'; arg++) {
+        if (argv[arg][1] == 'v') verbose = true;
+        if (argv[arg][1] == 'b' && arg + 1 < argc) pc.m_buttons = atoi(argv[++arg]);
+        if (argv[arg][1] == 'p' && arg + 2 < argc) {
+            fields = atoi(argv[++arg]);
+            picture = argv[++arg];
+        }
+    }
+    if (arg >= argc) return fprintf(stderr, "usage: run [-v] [-b <buttons>] [-p <fields> <file>] <module> [parameters]\n"), 2;
     FILE* f = fopen(argv[arg], "rb");
     if (!f) return perror(argv[arg]), 2;
     static uint8_t module[1 << 20];
@@ -70,7 +140,6 @@ int main(int argc, char** argv) {
     cdi::Guest::size = 0x170000;
     cdi::Guest::base = (uint8_t*)calloc(1, 0x200000);
 
-    static Pc pc;
     static cdi::System system(pc);
     system.trace(verbose);
     if (const uint16_t e = system.load(module, size, arg + 1 < argc ? argv[arg + 1] : "")) {
@@ -81,8 +150,14 @@ int main(int argc, char** argv) {
             case cdi::System::Status::Running:
                 break;
             case cdi::System::Status::Waiting:
-                usleep(20000);
-                system.field();
+                static Picture sink;
+                if (!picture) usleep(20000);
+                sink.runs = 0;
+                system.field(sink);
+                if (picture && --fields == 0) {
+                    fprintf(stderr, "[%d runs of lines, %u system calls]\n", sink.runs, system.calls());
+                    return !sink.save(picture, 240);
+                }
                 break;
             case cdi::System::Status::Exited:
                 fflush(stdout);

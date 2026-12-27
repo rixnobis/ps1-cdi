@@ -957,6 +957,7 @@ Stop run(State& s, int32_t count) {
 
 template Stop run<GuestBus>(State&, int32_t);
 uint32_t GuestBus::low, GuestBus::size;
+uint8_t GuestBus::written[4096];
 #ifdef M68K_HOST
 uint8_t* GuestBus::base;
 template Stop run<FlatBus>(State&, int32_t);

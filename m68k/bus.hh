@@ -42,6 +42,10 @@ struct GuestBus {
     static constexpr uint8_t* base = nullptr;
 #endif
     static uint32_t low, size;
+    // Which parts of memory were written to, 512 bytes each. The picture is
+    // copied to video memory by it.
+    static uint8_t written[4096];
+    static void mark(uint32_t a) { written[(a >> 9) & 4095] = 1; }
 
     static bool ok(uint32_t address) { return address - low < size; }
     static uint8_t* host(uint32_t address) { return base + address; }
@@ -49,8 +53,14 @@ struct GuestBus {
     static uint32_t get8(uint32_t a) { return base[a ^ 1]; }
     static uint32_t get16(uint32_t a) { return *reinterpret_cast<Word*>(base + a); }
     static uint32_t get32(uint32_t a) { return (get16(a) << 16) | get16(a + 2); }
-    static void put8(uint32_t a, uint32_t v) { base[a ^ 1] = v; }
-    static void put16(uint32_t a, uint32_t v) { *reinterpret_cast<Word*>(base + a) = v; }
+    static void put8(uint32_t a, uint32_t v) {
+        mark(a);
+        base[a ^ 1] = v;
+    }
+    static void put16(uint32_t a, uint32_t v) {
+        mark(a);
+        *reinterpret_cast<Word*>(base + a) = v;
+    }
     static void put32(uint32_t a, uint32_t v) {
         put16(a, v >> 16);
         put16(a + 2, v);

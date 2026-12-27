@@ -33,6 +33,7 @@ SOFTWARE.
 #include "m68k/bus.hh"
 #include "m68k/m68k.hh"
 #include "os/calls.hh"
+#include "os/display.hh"
 
 namespace cdi {
 
@@ -46,6 +47,9 @@ struct Platform {
     virtual void note(const char* line) = 0;
     // Hundredths of a second since the start.
     virtual uint32_t ticks() = 0;
+    // The buttons of a pointing device, button 1 in bit 0, and how far it moved
+    // since the last call, in high resolution pixels (half of a normal one).
+    virtual uint32_t pointer(unsigned device, int& dx, int& dy) = 0;
 };
 
 class System {
@@ -64,8 +68,13 @@ class System {
     // OS-9 error code.
     uint16_t load(const uint8_t* module, uint32_t size, const char* parameters = "");
     Status run(int32_t instructions);
-    // Tells the system that a field of video has passed.
-    void field() { m_fields++; }
+    // Has to be called once for every field of video. Hands the picture to the
+    // sink, if the program shows one.
+    void field(Display::Sink&);
+    bool shown() const { return m_display.plane[0].field || m_display.plane[1].field; }
+    // Lines of the television: 280 for a 625-line one, 240 for 525. Set it
+    // before load().
+    void lines(int count) { m_lines = count; }
 
     void trace(bool on) { m_trace = on; }
     uint32_t exitCode() const { return m_exitCode; }
@@ -84,14 +93,24 @@ class System {
         bool used;
         uint32_t at, size, room;  // the contents, in guest memory
     };
-    enum class Kind : uint8_t { Closed, Terminal, File };
+    enum class Kind : uint8_t { Closed, Terminal, File, Video, Pointer };
     struct Path {
         Kind kind;
         uint8_t mode;
-        uint8_t file;
+        uint8_t file;  // or which pointing device
         uint32_t position;
     };
-    enum class Wait : uint8_t { Nothing, Until };
+    enum class Wait : uint8_t { Nothing, Until, Event };
+    struct Table {
+        uint32_t at;  // 0 when free
+        uint16_t count;
+        uint8_t plane;
+        bool lines, high;
+    };
+    struct Pointer {
+        int x, y, originX, originY;
+        uint32_t buttons;
+    };
 
     Error dispatch(uint16_t code);
     void describe(uint16_t code);
@@ -119,21 +138,37 @@ class System {
     bool grow(File& file, uint32_t size);
     bool pathName(uint32_t at, char* out, unsigned size, uint32_t* end) const;
 
+    // video.cpp
+    void resetVideo();
+    Table* table(uint32_t id, bool lines);
+    uint32_t cell(const Table&, uint32_t line, uint32_t column) const;
+    Error createTable(bool lines);
+    Error displayControl();
+    Error cursorControl();
+    Error pointer(Path&, bool set);
+    Error event();
+    void stopAt(const char* group, uint32_t function);
+
     Error time();
     Error sleep();
 
     Platform& m_platform;
     m68k::State m_cpu;
-    uint32_t m_module = 0, m_fields = 0, m_calls = 0, m_exitCode = 0, m_until = 0;
+    uint32_t m_module = 0, m_calls = 0, m_exitCode = 0, m_until = 0;
     uint32_t m_signalHandler = 0, m_signalData = 0;
     Wait m_wait = Wait::Nothing;
-    bool m_trace = false, m_stopped = false, m_exited = false;
+    bool m_trace = false, m_stopped = false, m_exited = false, m_event = false;
+    int m_lines = 240;
 
-    static constexpr unsigned c_blocks = 128, c_files = 16, c_paths = 32;
+    static constexpr unsigned c_blocks = 128, c_files = 16, c_paths = 32, c_tables = 32, c_pointers = 2;
+    static constexpr uint32_t c_lineEvent = 0x10001;
     Block m_blocks[c_blocks];
     unsigned m_blockCount = 0;
     File m_files[c_files];
     Path m_paths[c_paths];
+    Table m_tables[c_tables];
+    Pointer m_pointers[c_pointers];
+    Display m_display;
 };
 
 }  // namespace cdi
