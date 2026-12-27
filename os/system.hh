@@ -50,6 +50,16 @@ struct Platform {
     // The buttons of a pointing device, button 1 in bit 0, and how far it moved
     // since the last call, in high resolution pixels (half of a normal one).
     virtual uint32_t pointer(unsigned device, int& dx, int& dy) = 0;
+
+    // The disc drive. After seek() it reads from that sector on, and goes as far
+    // ahead as it has room. sector() is the next one of them: 4 bytes of
+    // header, 8 of subheader, and the data, at an address that can be divided
+    // by four. It is null while the drive is not that far, and stays the same
+    // until next(). driveFailed() is for one that will never come.
+    virtual void seek(uint32_t) {}
+    virtual const uint8_t* sector() { return nullptr; }
+    virtual void next() {}
+    virtual bool driveFailed() { return true; }
 };
 
 class System {
@@ -68,6 +78,9 @@ class System {
     // Takes a program module, checks it and does what F$Fork does. Returns an
     // OS-9 error code.
     uint16_t load(const uint8_t* module, uint32_t size, const char* parameters = "");
+    // The same with the program that is named on the disc in the drive. That
+    // takes a while, during run().
+    void insert();
     Status run(int32_t instructions);
     // Has to be called once for every field of video. Hands the picture to the
     // sink, if the program shows one.
@@ -95,14 +108,19 @@ class System {
         bool used;
         uint32_t at, size, room;  // the contents, in guest memory
     };
-    enum class Kind : uint8_t { Closed, Terminal, File, Video, Pointer };
+    enum class Kind : uint8_t { Closed, Terminal, File, Video, Pointer, Disc };
     struct Path {
         Kind kind;
         uint8_t mode;
         uint8_t file;  // or which pointing device
         uint32_t position;
+        // On the disc: where the file is, and which sectors are its own.
+        uint32_t start, size, channels;
+        uint32_t foreign;  // sectors of other files that were in between
+        uint8_t number, keep, leave;  // of an interleaved file: so many are its own, so many not
+        bool directory, raw;
     };
-    enum class Wait : uint8_t { Nothing, Until, Event };
+    enum class Wait : uint8_t { Nothing, Until, Event, Call, Boot };
     struct Table {
         uint32_t at;  // 0 when free
         uint16_t count;
@@ -114,7 +132,10 @@ class System {
         uint32_t buttons;
     };
 
+    void reset();
+    Error start(uint32_t fileSize, const char* parameters);
     Error dispatch(uint16_t code);
+    void finish(Error);
     void describe(uint16_t code);
     void stop(const char* what);
     bool range(uint32_t at, uint32_t size) const { return at - Guest::low <= Guest::size && Guest::size - (at - Guest::low) >= size; }
@@ -139,6 +160,23 @@ class System {
     int findFile(const char* name) const;
     bool grow(File& file, uint32_t size);
     bool pathName(uint32_t at, char* out, unsigned size, uint32_t* end) const;
+
+    // disc.cpp
+    enum class Mount : uint8_t { None, Look, Search, Label, Table, Done };
+    static constexpr Error c_again = 0xffff;  // the call has to be made again in the next field
+    static constexpr uint32_t c_subheader = 4, c_data = 12;
+    const uint8_t* sector(uint32_t block);
+    void pass();
+    Error notYet();
+    Error mount();
+    Error boot();
+    const uint8_t* directory(unsigned number) const;
+    Error find(const char* name, unsigned from, Path& path, unsigned& number);
+    Error openDisc(const char* name, uint8_t mode, Path& path);
+    Error changeDirectory();
+    bool onDisc(const char* name) const;
+    Error readDisc(Path& path, uint32_t to, uint32_t count, bool line);
+    void copy(uint32_t to, const uint8_t* from, uint32_t size);
 
     // video.cpp
     void resetVideo();
@@ -171,6 +209,20 @@ class System {
     Table m_tables[c_tables];
     Pointer m_pointers[c_pointers];
     Display m_display;
+
+    Mount m_mount = Mount::None;
+    bool m_streaming = false;
+    uint16_t m_call = 0;      // the one that has to be made again
+    uint32_t m_progress = 0;  // how far it is
+    uint32_t m_track = 0;     // where the CD-i track starts, all other numbers count from there
+    uint32_t m_size = 0;      // of the track, in sectors
+    uint32_t m_block = 0;     // the sector that the drive has next
+    uint32_t m_table = 0, m_tableSize = 0, m_cached = 0, m_searched = 0;
+    unsigned m_working = 1, m_execution = 1;  // the current directories
+    Path m_boot = {};
+    char m_volume[33] = {}, m_application[129] = {};
+    uint8_t m_records[2048];      // the last sector of a directory
+    uint8_t m_directories[8192];  // the path table
 };
 
 }  // namespace cdi

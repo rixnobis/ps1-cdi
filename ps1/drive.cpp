@@ -1,0 +1,183 @@
+/*
+
+MIT License
+
+Copyright (c) 2026 PCSX-Redux authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+*/
+
+#include "drive.hh"
+
+#include <EASTL/atomic.h>
+
+#include "common/hardware/dma.h"
+#include "psyqo/hardware/cdrom.hh"
+#include "psyqo/hardware/sbus.hh"
+#include "psyqo/kernel.hh"
+#include "psyqo/msf.hh"
+
+namespace {
+
+typedef psyqo::Hardware::CDRom::CDL Command;
+
+template <typename... Arguments>
+void send(Command command, Arguments... arguments) {
+    psyqo::Hardware::CDRom::Command.send(command, arguments...);
+}
+
+unsigned fromBcd(uint8_t v) { return (v >> 4) * 10 + (v & 15); }
+
+}  // namespace
+
+void Drive::reset() {
+    m_busy = true;
+    m_device.reset([this](bool success) {
+        m_busy = false;
+        m_ready = success;
+        m_failed = !success;
+        if (m_restart && success) start();
+    });
+}
+
+void Drive::seek(uint32_t block) {
+    m_restart = true;
+    m_next = block;
+    m_tries = 0;
+    m_failed = false;
+    stats.seeks++;
+    if (m_ready) {
+        start();
+    } else if (!m_busy) {
+        reset();
+    }
+}
+
+// If the drive is busy with something else, that has to end first, and its end
+// comes back here.
+void Drive::start() {
+    if (!m_ready || m_busy) return;
+    if (m_tries == 8) {
+        m_failed = true;
+        return;
+    }
+    m_tries = m_tries + 1;  // until there is a sector
+    if (m_restart) {
+        m_in = 0;
+        m_out = 0;
+        m_restart = false;
+    }
+    m_busy = true;
+    registerMe(&m_device);
+    setCallback([this](bool success) { done(success); });
+    setState(DriveState::SETLOC);
+    uint8_t bcd[3];
+    psyqo::MSF(m_next + 150).toBCD(bcd);
+    eastl::atomic_signal_fence(eastl::memory_order_release);
+    send(Command::SETLOC, bcd[0], bcd[1], bcd[2]);
+}
+
+void Drive::done(bool success) {
+    m_busy = false;
+    if (!success) stats.errors++;
+    // A sector may be readable the next time.
+    if (!success || m_restart) start();
+}
+
+const uint8_t* Drive::sector() {
+    if (m_restart) return nullptr;
+    if (m_in != m_out) return reinterpret_cast<const uint8_t*>(m_ring[m_out % c_sectors]);
+    // The ring was full. Start again only now that it is empty, as every start
+    // takes the drive some time.
+    if (!m_busy && !m_failed) start();
+    return nullptr;
+}
+
+void Drive::next() { m_out = m_out + 1; }
+
+bool Drive::acknowledge(const psyqo::CDRomDevice::Response&) {
+    switch (getState()) {
+        case DriveState::SETLOC:
+            setState(DriveState::SETMODE);
+            send(Command::SETMODE, uint8_t(0xa0));  // double speed, whole sectors
+            break;
+        case DriveState::SETMODE:
+            setState(DriveState::READ);
+            send(Command::READN);
+            break;
+        case DriveState::READ:
+            setState(DriveState::READING);
+            break;
+        case DriveState::PAUSE:
+            setState(DriveState::PAUSED);
+            break;
+        default:
+            break;
+    }
+    return false;
+}
+
+bool Drive::dataReady(const psyqo::CDRomDevice::Response&) {
+    namespace CDRom = psyqo::Hardware::CDRom;
+    const bool wanted = getState() == DriveState::READING && !m_restart && m_in - m_out < c_sectors;
+    CDRom::Ctrl.throwAway();
+    CDRom::DataRequest = 0;
+    CDRom::InterruptControl.throwAway();
+    if (wanted) {
+        uint32_t* const to = m_ring[m_in % c_sectors];
+        CDRom::DataRequest = 0x80;
+        // As in psyqo's own reading: 32 cycles for each word.
+        psyqo::Hardware::SBus::Dev5Ctrl = 0x20943;
+        psyqo::Hardware::SBus::ComCtrl = 0x1323;
+        DMA_CTRL[DMA_CDROM].MADR = reinterpret_cast<uintptr_t>(to);
+        DMA_CTRL[DMA_CDROM].BCR = c_words | 0x10000;
+        psyqo::Kernel::dmaReleaseBarrier();
+        DMA_CTRL[DMA_CDROM].CHCR = 0x11000000;
+        while (DMA_CTRL[DMA_CDROM].CHCR & 0x01000000);
+        psyqo::Hardware::SBus::ComCtrl = 0x132c;
+        psyqo::Kernel::dmaAcquireBarrier();
+        const uint8_t* const header = reinterpret_cast<const uint8_t*>(to);
+        const uint32_t at = (fromBcd(header[0]) * 60 + fromBcd(header[1])) * 75 + fromBcd(header[2]) - 150;
+        if (at == m_next) {
+            m_next = m_next + 1;
+            m_in = m_in + 1;
+            m_tries = 0;
+            stats.sectors++;
+        } else {
+            stats.strays++;
+            // Before it there may be some. Behind it means that one got lost.
+            if (at < m_next) return false;
+        }
+        if (at < m_next && m_in - m_out < c_sectors) return false;
+    }
+    if (getState() == DriveState::READING) {
+        setState(DriveState::PAUSE);
+        stats.pauses++;
+        send(Command::PAUSE);
+    }
+    return false;
+}
+
+bool Drive::complete(const psyqo::CDRomDevice::Response&) {
+    setSuccess(true);
+    return true;
+}
+
+void Drive::error(const psyqo::CDRomDevice::Response&) {}

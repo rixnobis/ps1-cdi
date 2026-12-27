@@ -33,7 +33,10 @@ SOFTWARE.
 #include "common/hardware/counters.h"
 #include "common/syscalls/syscalls.h"
 #include "m68k/jit.hh"
+#ifndef DISC
 #include "module.h"
+#endif
+#include "drive.hh"
 #include "os/system.hh"
 #include "os/text.hh"
 #include "psyqo/advancedpad.hh"
@@ -57,9 +60,11 @@ class App final : public psyqo::Application {
   public:
     psyqo::Font<> m_font;
     psyqo::AdvancedPad m_pad;
+    psyqo::CDRomDevice m_cdrom;
 };
 
 App g_app;
+Drive s_drive(g_app.m_cdrom);
 
 // Scanlines since the start. Counter 1 counts them and wraps after four
 // seconds, so this has to be called more often than that.
@@ -136,6 +141,10 @@ struct Console final : cdi::Platform {
         if (held(Pad::Button::Square) || held(Pad::Button::Triangle)) buttons |= 3;
         return buttons;
     }
+    void seek(uint32_t block) override { s_drive.seek(block); }
+    const uint8_t* sector() override { return s_drive.sector(); }
+    void next() override { s_drive.next(); }
+    bool driveFailed() override { return s_drive.failed(); }
     bool m_quiet = true;
 } s_console;
 
@@ -182,6 +191,9 @@ void App::prepare() {
         .set(psyqo::GPU::Interlace::PROGRESSIVE);
     gpu().initialize(config);
     video::widen(gpu());
+#ifdef DISC
+    m_cdrom.prepare();
+#endif
 }
 
 void App::createScene() {
@@ -199,11 +211,17 @@ void MainScene::start(StartReason) {
 #ifdef TRACE
     s_system.trace(true);
 #endif
+#ifdef DISC
+    s_console.m_quiet = false;
+    s_drive.reset();
+    s_system.insert();
+#else
     if (const uint16_t e = s_system.load(c_module, sizeof(c_module))) {
         s_console.m_quiet = false;
         s_console.note(cdi::Line<64>().text("Not a program module: error ").dec(e).c_str());
         m_done = true;
     }
+#endif
 }
 
 void MainScene::frame() {

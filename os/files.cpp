@@ -25,7 +25,7 @@ SOFTWARE.
 */
 
 // Paths: the terminal, the video and pointing devices, and the files of /nvr, which live in memory. The
-// current directory is the disc, which nothing can be opened on yet.
+// current directory is on the disc, which is in disc.cpp.
 
 #include "os/system.hh"
 
@@ -43,6 +43,7 @@ bool same(const char* a, const char* b, bool prefix = false) {
 
 enum : uint8_t { c_read = 1, c_write = 2, c_directory = 0x80 };
 constexpr uint32_t c_nvrSize = 8192;
+constexpr uint32_t c_channels = 14;  // where the options of a disc path have the channel mask
 
 }  // namespace
 
@@ -123,7 +124,7 @@ uint16_t System::callPath(uint16_t code) {
         case call::MakDir:
             return error::NoAccess;
         case call::ChgDir:
-            return error::PathNotFound;
+            return changeDirectory();
     }
     Path* p = path();
     if (!p) return error::BadPath;
@@ -149,6 +150,7 @@ uint16_t System::callPath(uint16_t code) {
             return write(true);
         case call::Seek:
             p->position = m_cpu.d[1];
+            p->foreign = 0;
             return 0;
         case call::GetStt:
             return getStat();
@@ -160,10 +162,11 @@ uint16_t System::callPath(uint16_t code) {
 
 uint16_t System::open(bool create) {
     const uint8_t mode = m_cpu.d[0];
-    char name[64];
+    char name[128];
     uint32_t end;
     if (!pathName(m_cpu.a[0], name, sizeof(name), &end)) return error::BadPathName;
-    Path fresh = {Kind::Closed, mode, 0, 0};
+    Path fresh = {};
+    fresh.mode = mode;
     if (same("/term", name) || same("/t2", name)) {
         fresh.kind = Kind::Terminal;
     } else if (same("/vid", name)) {
@@ -191,7 +194,9 @@ uint16_t System::open(bool create) {
         fresh.kind = Kind::File;
         fresh.file = found;
     } else {
-        return create ? error::WriteProtect : error::PathNotFound;
+        if (create) return error::WriteProtect;
+        if (!onDisc(name)) return error::PathNotFound;
+        if (const Error e = openDisc(name, mode, fresh)) return e;
     }
     for (unsigned i = 0; i < c_paths; i++) {
         if (m_paths[i].kind != Kind::Closed) continue;
@@ -221,6 +226,11 @@ uint16_t System::read(bool line) {
     const uint32_t to = m_cpu.a[0];
     uint32_t count = m_cpu.d[1];
     if (!range(to, count)) return error::IllegalParameter;
+    if (p.kind == Kind::Disc) {
+        const Error e = readDisc(p, to, count, line);
+        if (!e) m_cpu.d[1] = m_progress;
+        return e;
+    }
     if (p.kind != Kind::File) return error::EndOfFile;  // no keyboard
     const File& f = m_files[p.file];
     if (p.position >= f.size) return error::EndOfFile;
@@ -245,6 +255,7 @@ uint16_t System::write(bool line) {
             if (Guest::get8(from + i) == '\r') count = i + 1;
         }
     }
+    if (p.kind == Kind::Disc) return error::BadMode;
     if (p.kind == Kind::Video || p.kind == Kind::Pointer) {
         stop("text on the video device is not there yet");
         return 0;
@@ -274,16 +285,19 @@ uint16_t System::getStat() {
     Path& p = *path();
     auto& d = m_cpu.d;
     const uint32_t to = m_cpu.a[0];
-    const bool file = p.kind == Kind::File;
+    const bool file = p.kind == Kind::File, disc = p.kind == Kind::Disc;
+    const uint32_t size = file ? m_files[p.file].size : p.size;
     switch (d[1] & 0xffff) {
         case stat::Opt:
             if (!range(to, 128)) return error::IllegalParameter;
             for (int i = 0; i < 128; i++) Guest::put8(to + i, 0);
-            Guest::put8(to, file ? 1 : 0);  // the device type: SCF, or disk-like
+            Guest::put8(to, file || disc ? 1 : 0);  // the device type: SCF, or disk-like
+            if (disc && !(to & 1)) Guest::put32(to + c_channels, p.channels);
             return 0;
         case stat::DevNm: {
             if (!range(to, 32)) return error::IllegalParameter;
             const char* name = file                       ? "nvr"
+                               : disc                     ? "cd"
                                : p.kind == Kind::Terminal ? "term"
                                : p.kind == Kind::Video    ? "vid"
                                : p.file                   ? "ptr2"
@@ -292,19 +306,21 @@ uint16_t System::getStat() {
             return 0;
         }
         case stat::Size:
-            if (!file) return error::UnknownService;
-            d[2] = m_files[p.file].size;
+            if (!file && !disc) return error::UnknownService;
+            d[2] = size;
             return 0;
         case stat::Pos:
-            if (!file) return error::UnknownService;
+            if (!file && !disc) return error::UnknownService;
             d[2] = p.position;
             return 0;
         case stat::EndOfFile:
-            return file && p.position >= m_files[p.file].size ? error::EndOfFile : 0;
+            if ((file || disc) && p.position >= size) return error::EndOfFile;
+            d[1] = 0;
+            return 0;
         case stat::FD: {
             // Attributes, owner, date, link count, size, date of creation.
             if (!file) return error::UnknownService;
-            const uint32_t size = m_files[p.file].size, count = d[2] & 0xffff;
+            const uint32_t count = d[2] & 0xffff;
             if (!range(to, count)) return error::IllegalParameter;
             const uint8_t fd[16] = {0x1b, 0, 0, 95, 1, 1, 0, 0, 1, (uint8_t)(size >> 24), (uint8_t)(size >> 16),
                                     (uint8_t)(size >> 8), (uint8_t)size, 95, 1, 1};
@@ -321,7 +337,11 @@ uint16_t System::getStat() {
 uint16_t System::setStat() {
     Path& p = *path();
     switch (m_cpu.d[1] & 0xffff) {
-        case stat::Opt:
+        case stat::Opt: {
+            const uint32_t from = m_cpu.a[0] + c_channels;
+            if (p.kind == Kind::Disc && !(from & 1) && range(from, 4)) p.channels = Guest::get32(from);
+            return 0;
+        }
         case stat::Attr:
             return 0;
         case stat::Size: {

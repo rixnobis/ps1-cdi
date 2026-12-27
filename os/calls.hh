@@ -96,6 +96,8 @@ enum : uint16_t {
     UnknownService = 208,
     EndOfFile = 211,
     NoAccess = 214,
+    ReadError = 244,
+    WrongType = 249,
     BadPathName = 215,
     PathNotFound = 216,
     FileExists = 218,

@@ -13,9 +13,11 @@ says where.
 
 *`tests/fox.s`, off the same console: a run-length picture that stays packed in memory, with stars that are holes in it.*
 
-It is early. What works today, checked on a SCPH-1001:
+It is early. What works today, checked on a SCPH-1001 if not said otherwise:
 
 - program modules: header, CRC, initialized data and its pointers, parameters, stack;
+- discs, in PCSX-Redux only so far: the loader starts from the disc, finds the CD-i track and starts the program that
+  its label names, and that one can open and read files, change directories, and read raw sectors;
 - memory, time, sleep, the terminal (text on the screen and on the debug output), and files in `/nvr`, which are kept
   in memory and lost at power-off;
 - pictures made with the display control calls (`SS_DC`): both planes, 7 and 8 bits per pixel, the colors, color keys,
@@ -44,7 +46,7 @@ moves. With everything else that takes up to 255 of the 263 scanlines of a field
 much more would fit. A picture with longer runs is much quicker, about three times for the controller test's background.
 
 Not there yet: run-length with 3 bits per pixel, DYUV, RGB and 4-bit pictures, mattes, mosaics, the drawing calls
-(`SS_DM`, `SS_DR`), the graphics cursor, sound, anything from a disc, signals, trap handler modules, and the timing of
+(`SS_DM`, `SS_DR`), the graphics cursor, sound, real-time reading and CD audio, signals, trap handler modules, and the timing of
 the player's CPU. No commercial title runs, and none may ever.
 
 ## Building
@@ -58,7 +60,21 @@ This makes `cdi.ps-exe` with the module built in. Without `MODULE` it takes `tes
 `tests/hello.s`. The toolchain is the one of [nugget](https://github.com/pcsx-redux/nugget). `make EXTRA=-DTRACE` prints
 every system call on the debug output, and `make INTERPRETER=1` leaves the translator out.
 
-The same code runs on a PC:
+`make DISC=1` leaves the module out, and the loader starts what is on the disc in the drive. `tools/mkdisc.py` makes such a
+disc. It needs an ordinary Python 3:
+
+```
+make -C ps1-cdi/ps1 DISC=1
+cd ps1-cdi
+tools/mkdisc.py -exe ps1/cdi.ps-exe -app FOX -o fox FOX=tests/foxdisc.mod PICTURES/FOX.RL7=tests/fox.rl7
+```
+
+This is an ordinary PlayStation disc, and the CD-i track is one file on it, `CDI.IMG`, of whole sectors. All sector
+numbers in the track count from the start of that file. When there is a CD-i disc label in sector 16 of the disc itself, they
+count from the start of the disc. There is no license data in the image; a console that insists on it gets it with
+`-license`.
+
+The same code runs on a PC, and takes a module or a disc image:
 
 ```
 make -C ps1-cdi/host
@@ -71,7 +87,8 @@ ps1-cdi/host/out/run -v ps1-cdi/tests/hello.mod
   what it can't do: divisions, decimal arithmetic, `ADDX` and `SUBX`, `ROXL` and `ROXR`, and some rare ones.
 - `os/`: modules, memory, paths and system calls.
 - `ps1/`: the PlayStation program.
-- `tests/`: two program modules, `hello` and `fox`, with their sources, and `runlength`, which checks and measures the run-length code on the console.
+- `tests/`: program modules with their sources: `hello`, `fox`, and `files`, which checks 29 things about reading from a disc
+  that `files.py` makes for it. And `runlength`, which checks and measures the run-length code on the console.
 - `host/`: the PC program, and `vectors`, which runs the user-mode half of
   [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000): 158659 instructions, and all of them end with the
   right registers, memory and flags. `jit` does the same with the translator, on a small interpreter for the console's

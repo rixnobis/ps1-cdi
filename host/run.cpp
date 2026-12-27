@@ -25,6 +25,7 @@ SOFTWARE.
 */
 
 // Runs a CD-i program module on a PC: run [options] <module> [parameters]
+// or the program on a disc image, of whole sectors: run [options] <image>
 //   -v          print every system call
 //   -p <n> <f>  after n fields, write the picture to f (PPM) and end
 //   -b <n>      hold these buttons of the first controller, and move it right
@@ -65,6 +66,23 @@ struct Pc final : cdi::Platform {
         dx = 8;
         return m_buttons;
     }
+    // The drive: a file of whole sectors, 2352 bytes each. Every other time that
+    // it is asked it is not ready yet, as a real one.
+    void seek(uint32_t block) override { m_sector = block; }
+    const uint8_t* sector() override {
+        m_busy = !m_busy;
+        if (m_busy || !m_disc) return nullptr;
+        alignas(4) static uint8_t raw[2352];  // the sync field in front is 12 bytes
+        fseek(m_disc, m_sector * 2352L, SEEK_SET);
+        m_failed = fread(raw, 2352, 1, m_disc) != 1;
+        return m_failed ? nullptr : raw + 12;
+    }
+    void next() override { m_sector++; }
+    bool driveFailed() override { return !m_disc || m_failed; }
+    FILE* m_disc = nullptr;
+    uint32_t m_sector = 0;
+    bool m_busy = false, m_failed = false;
+
     time_t m_start = 0;
     uint32_t m_buttons = 0;
 };
@@ -152,7 +170,12 @@ int main(int argc, char** argv) {
     if (!f) return perror(argv[arg]), 2;
     static uint8_t module[1 << 20];
     const size_t size = fread(module, 1, sizeof(module), f);
-    fclose(f);
+    const bool disc = size > 12 && !memcmp(module, "\0\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\0", 12);
+    if (disc) {
+        pc.m_disc = f;
+    } else {
+        fclose(f);
+    }
 
     // The same room as on a console.
     cdi::Guest::low = 0x80000;
@@ -162,7 +185,9 @@ int main(int argc, char** argv) {
     static m68k::State cpu;
     static cdi::System system(pc, cpu);
     system.trace(verbose);
-    if (const uint16_t e = system.load(module, size, arg + 1 < argc ? argv[arg + 1] : "")) {
+    if (disc) {
+        system.insert();
+    } else if (const uint16_t e = system.load(module, size, arg + 1 < argc ? argv[arg + 1] : "")) {
         return fprintf(stderr, "can't load %s: error %u\n", argv[arg], e), 2;
     }
     while (true) {

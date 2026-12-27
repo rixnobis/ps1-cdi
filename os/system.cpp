@@ -34,13 +34,10 @@ namespace cdi {
 
 namespace {
 
-uint32_t be16(const uint8_t* p) { return (p[0] << 8) | p[1]; }
-uint32_t be32(const uint8_t* p) { return (be16(p) << 16) | be16(p + 2); }
-
-uint32_t moduleCrc(const uint8_t* p, uint32_t size) {
+uint32_t moduleCrc(uint32_t at, uint32_t size) {
     uint32_t crc = 0xffffff;
     while (size--) {
-        crc ^= *p++ << 16;
+        crc ^= Guest::get8(at++) << 16;
         for (int i = 0; i < 8; i++) crc = (crc << 1) ^ ((crc & 0x800000) ? 0x800063 : 0);
         crc &= 0xffffff;
     }
@@ -49,7 +46,31 @@ uint32_t moduleCrc(const uint8_t* p, uint32_t size) {
 
 }  // namespace
 
-uint16_t System::load(const uint8_t* module, uint32_t fileSize, const char* parameters) {
+uint16_t System::load(const uint8_t* module, uint32_t size, const char* parameters) {
+    reset();
+    m_module = allocate(size);
+    if (!m_module) return error::MemoryFull;
+    for (uint32_t i = 0; i < size; i++) Guest::put8(m_module + i, module[i]);
+    return start(size, parameters);
+}
+
+void System::reset() {
+    m_cpu = {};
+    m_calls = m_instructions = m_exitCode = 0;
+    m_signalHandler = 0;
+    m_wait = Wait::Nothing;
+    m_mount = Mount::None;
+    m_stopped = m_exited = false;
+    resetMemory();
+    resetPaths();
+    resetVideo();
+}
+
+// Makes a process of the module at m_module.
+uint16_t System::start(uint32_t fileSize, const char* parameters) {
+    const uint32_t module = m_module;
+    auto be16 = [](uint32_t at) { return Guest::get16(at); };
+    auto be32 = [](uint32_t at) { return Guest::get32(at); };
     if (fileSize < 0x48 || be16(module) != 0x4afc) return error::BadModuleId;
     uint32_t parity = 0;
     for (int i = 0; i < 0x30; i += 2) parity ^= be16(module + i);
@@ -59,21 +80,9 @@ uint16_t System::load(const uint8_t* module, uint32_t fileSize, const char* para
     if (moduleCrc(module, size) != 0x800fe3) return error::BadModuleCrc;
     if (be16(module + 0x12) != 0x0101) return error::NonExecutable;
 
-    m_cpu = {};
 #ifdef M68K_JIT
     m68k::jit::reset(m_cpu);
 #endif
-    m_calls = m_instructions = m_exitCode = 0;
-    m_signalHandler = 0;
-    m_wait = Wait::Nothing;
-    m_stopped = m_exited = false;
-    resetMemory();
-    resetPaths();
-    resetVideo();
-
-    m_module = allocate(size);
-    if (!m_module) return error::MemoryFull;
-    for (uint32_t i = 0; i < size; i++) Guest::put8(m_module + i, module[i]);
 
     // The data area, the stack above it, and the parameters on top.
     const uint32_t entry = be32(module + 0x30), data = be32(module + 0x38), stack = be32(module + 0x3c);
@@ -91,7 +100,7 @@ uint16_t System::load(const uint8_t* module, uint32_t fileSize, const char* para
         if (init > size - 8) return error::BadModuleHeader;
         const uint32_t to = be32(module + init), count = be32(module + init + 4);
         if (count > size - init - 8 || to > total || count > total - to) return error::BadModuleHeader;
-        for (uint32_t i = 0; i < count; i++) Guest::put8(base + to + i, module[init + 8 + i]);
+        for (uint32_t i = 0; i < count; i++) Guest::put8(base + to + i, Guest::get8(module + init + 8 + i));
     }
     // Pointers in it: first the ones into the module, then the ones into the
     // data area. Each group has the upper half of its offsets, a count, and the
@@ -223,6 +232,22 @@ System::Status System::run(int32_t instructions) {
         m_cpu.d[1] = 1;
         m_wait = Wait::Nothing;
     }
+    if (m_wait == Wait::Boot) {
+        const Error e = boot();
+        if (e == c_again) return Status::Waiting;
+        if (e) {
+            m_stopped = true;
+            m_platform.note(Line<64>().text("Can't start a program from the disc: error ").dec(e).c_str());
+            return Status::Stopped;
+        }
+        m_wait = Wait::Nothing;
+    }
+    if (m_wait == Wait::Call) {
+        m_wait = Wait::Nothing;
+        finish(dispatch(m_call));
+        if (m_stopped) return Status::Stopped;
+        if (m_wait != Wait::Nothing) return Status::Waiting;
+    }
     while (instructions > 0) {
 #ifdef M68K_JIT
         const m68k::Stop why = m68k::jit::run(m_cpu, instructions);
@@ -253,17 +278,25 @@ System::Status System::run(int32_t instructions) {
         m_cpu.pc += 2;
         m_calls++;
         if (m_trace) describe(code);
-        const Error e = dispatch(code);
+        m_call = code;
+        m_progress = 0;
+        finish(dispatch(code));
         if (m_stopped) return Status::Stopped;
         if (m_exited) return Status::Exited;
-        m_cpu.c = e != 0;
-        if (e) {
-            m_cpu.d[1] = (m_cpu.d[1] & 0xffff0000) | e;
-            if (m_trace) m_platform.note(Line<32>().text("  -> error ").dec(e).c_str());
-        }
         if (m_wait != Wait::Nothing) return Status::Waiting;
     }
     return Status::Running;
+}
+
+void System::finish(uint16_t e) {
+    if (e == c_again) {
+        m_wait = Wait::Call;
+        return;
+    }
+    m_cpu.c = e != 0;
+    if (!e) return;
+    m_cpu.d[1] = (m_cpu.d[1] & 0xffff0000) | e;
+    if (m_trace) m_platform.note(Line<32>().text("  -> error ").dec(e).c_str());
 }
 
 uint16_t System::dispatch(uint16_t code) {

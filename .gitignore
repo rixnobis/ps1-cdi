@@ -7,5 +7,5 @@ ps1/module.h
 host/out/
 tests/fox.pal
 tests/fox.png
-tests/fox.rl7
+__pycache__/
 tests/fox.top

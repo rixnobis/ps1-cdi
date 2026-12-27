@@ -2,10 +2,15 @@
 | screen, and moves it up and down by one line in every field, as the Green
 | Book has it in V.5.3.2.2: another address for the first line. It rests for a
 | second at both ends. The stars are holes with the backdrop behind them.
-| fox.py makes the picture.
+| fox.py makes the picture. With DISC it is not in the module, but in a file on
+| the disc.
 
         .equ    I_Open, 0x84
+        .equ    I_Read, 0x89
+        .equ    I_GetStt, 0x8d
         .equ    I_SetStt, 0x8e
+        .equ    I_Close, 0x8f
+        .equ    SS_Size, 2
         .equ    F_Exit, 0x06
         .equ    F_Event, 0x53
         .equ    F_SRqCMem, 0x5c
@@ -71,6 +76,25 @@ start:  moveq   #3,%d0                  | read and write
         os      F_Event                 | Ev$Link
         move.l  %d0,(event,%a6)
 
+        .ifdef  DISC
+        moveq   #1,%d0
+        lea     (file,%pc),%a0
+        os      I_Open
+        move.w  %d0,%d7
+        moveq   #SS_Size,%d1
+        os      I_GetStt
+        move.l  %d2,%d6
+        move.l  %d2,%d0
+        move.l  #0x80,%d1
+        os      F_SRqCMem
+        move.l  %a2,(picture,%a6)
+        move.w  %d7,%d0
+        move.l  %d6,%d1
+        movea.l %a2,%a0
+        os      I_Read
+        move.w  %d7,%d0
+        os      I_Close
+        .else
         move.l  #packedend - packed,%d0 | the picture has to be in the memory of plane A
         move.l  #0x80,%d1
         os      F_SRqCMem
@@ -79,6 +103,7 @@ start:  moveq   #3,%d0                  | read and write
         move.w  #(packedend - packed + 3) / 4 - 1,%d0
 1:      move.l  (%a0)+,(%a2)+
         dbra    %d0,1b
+        .endif
 
         moveq   #0,%d3                  | tables for plane A
         move.w  #(tableend - table) / 4,%d4
@@ -178,6 +203,10 @@ video:  .asciz  "/vid"
 evname: .asciz  "line_event"
 name:   .asciz  "fox"
         .balign 4
+        .ifdef  DISC
+file:   .asciz  "PICTURES/FOX.RL7"
+        .else
 packed: .incbin "fox.rl7"
         .balign 4
 packedend:
+        .endif
