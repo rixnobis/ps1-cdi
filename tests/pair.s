@@ -1,6 +1,6 @@
 | Loads a file with two modules, a program and one with data only, and finds both by their names. Then
 | reads through a null pointer, which a player lets happen. family.py puts it on its disc: PAIR is
-| this program, and TWO are white.mod and pairdata.mod.
+| this program, TWO are white.mod and pairdata.mod, and SAME and NEW have the name of the latter.
 
         .macro  os call
         trap    #0
@@ -33,6 +33,21 @@ start:  moveq   #1,%d0                  | read
         cmpa.l  %a3,%a2                 | behind the first one
         bls     failed
         os      0x02                    | F$UnLink
+        moveq   #1,%d0
+        lea     (same,%pc),%a0
+        os      0x01                    | one of the same name and revision
+        cmp.l   #0x12345678,(%a1)       | changes nothing
+        bne     failed
+        moveq   #1,%d0
+        lea     (new,%pc),%a0
+        os      0x01                    | one with a higher revision
+        cmp.l   #0x22222222,(%a1)
+        bne     failed
+        moveq   #0,%d0
+        lea     (data,%pc),%a0
+        os      0x00                    | is there from now on
+        cmp.l   #0x22222222,(%a1)
+        bne     failed
         suba.l  %a0,%a0
         tst.l   (0x1f4,%a0)
         bne     failed
@@ -52,5 +67,7 @@ failed: moveq   #1,%d1
 good:   .ascii  "No check failed.\r"
 bad:    .ascii  "BAD a file with two modules\r"
 file:   .asciz  "TWO"
+same:   .asciz  "SAME"
+new:    .asciz  "NEW"
 data:   .asciz  "Pair_Data"
 name:   .asciz  "pair"

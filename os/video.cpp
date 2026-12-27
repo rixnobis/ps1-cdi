@@ -264,8 +264,11 @@ uint16_t System::pointer(Path& path, bool set) {
 }
 
 void System::stopAt(const char* group, uint32_t function) {
-    describe(call::SetStt);
-    stop(Line<64>().text(group).text(" function ").dec(function).text(" is not there yet").c_str());
+    describe(m_self.call);
+    Line<96> line;
+    line.text(group).text(", call ").hex(m_self.call, 2);
+    if (m_self.call != call::Event) line.text(" code ").hex(m_cpu.d[1] & 0xffff, 2);
+    stop(line.text(" function ").dec(function).text(", is not there yet").c_str());
 }
 
 void System::field(Display::Sink& sink) {
@@ -293,54 +296,6 @@ void System::field(Display::Sink& sink) {
             m_lineSignal = 0;
         }
     }
-}
-
-// The driver pulses "line_event" to one when the display reaches a line with
-// an interrupt instruction. No other event exists.
-uint16_t System::event() {
-    auto& d = m_cpu.d;
-    enum { Link = 0, UnLnk = 1, Wait_ = 4 };
-    const uint32_t function = d[1] & 0xffff;
-    switch (function) {
-        case Link: {
-            char name[16];
-            uint32_t end;
-            const char* expected = "line_event";
-            if (!pathName(m_cpu.a[0], name, sizeof(name), &end)) return error::NoEvent;
-            for (int i = 0;; i++) {
-                if (name[i] != expected[i]) return error::NoEvent;
-                if (!name[i]) break;
-            }
-            d[0] = c_lineEvent;
-            m_cpu.a[0] = end;
-            return 0;
-        }
-        case UnLnk:
-            return d[0] == c_lineEvent ? 0 : error::BadEvent;
-        case Wait_: {
-            if (d[0] != c_lineEvent) return error::BadEvent;
-            const int32_t low = d[2], high = d[3];
-            if (low <= 0 && high >= 0) {
-                d[1] = 0;
-                return 0;
-            }
-            if (low > 1 || high < 1) {
-                stop("a wait for a value that line_event never has");
-                return 0;
-            }
-            if (alone()) return 0;
-            m_event = false;
-            if (signaled()) {
-                m_self.awake = false;
-                d[1] = 0;
-                return 0;
-            }
-            m_self.wait = Wait::Event;
-            return 0;
-        }
-    }
-    stopAt("F$Event", function);
-    return 0;
 }
 
 }  // namespace cdi

@@ -154,7 +154,8 @@ class System {
         uint16_t owner;
     };
     struct ModuleFile {
-        uint32_t at, size;  // with one module or more
+        uint32_t at, size;  // with one module or more, 32 at most
+        uint32_t hidden;    // one bit for each that another one has replaced
         uint16_t links;
     };
     static constexpr unsigned c_signals = 32, c_paths = 32, c_depth = 3;
@@ -167,6 +168,7 @@ class System {
         bool forever;   // a sleep without an end
         uint16_t call;  // the one that has to be made again
         uint32_t module, until, handler, data;
+        uint32_t base;  // of its memory
         uint32_t signals, masked;
         uint16_t queue[c_signals];
         unsigned working, execution;  // the current directories
@@ -177,6 +179,17 @@ class System {
         uint16_t count;
         uint8_t plane;
         bool lines, high;
+    };
+    struct Alarm {
+        uint32_t id, due, period;  // in hundredths of a second; the period is 0 for one that comes once
+        uint16_t signal, owner;    // no owner when it is free
+    };
+    struct Event {
+        char name[12];
+        int32_t value;
+        int16_t onWait, onSignal;  // what these add
+        uint16_t links, serial;
+        bool used;
     };
     struct Pointer {
         int x, y, originX, originY;
@@ -199,6 +212,7 @@ class System {
     void releaseAll(uint16_t owner);
     uint32_t largest() const;
     bool release(uint32_t at);
+    uint32_t extend(uint32_t at, uint32_t size);
 
     // files.cpp
     void resetPaths();
@@ -236,10 +250,15 @@ class System {
     void copy(uint32_t to, const uint8_t* from, uint32_t size);
 
     // process.cpp
+    static Error check(uint32_t at, uint32_t room);
     Error addModules(uint32_t at, uint32_t size);
-    uint32_t findModule(const char* name) const;
+    uint32_t findModule(const char* name, uint32_t type = 0) const;
+    void hide(uint32_t module);
+    bool news(const ModuleFile&) const;
     ModuleFile* fileOf(uint32_t module);
     void unlink(uint32_t module);
+    bool runs(const ModuleFile&);
+    Error unload();
     Error loadFile(const char* name, unsigned from);
     Error start(Process&, uint32_t module, uint32_t extra, uint32_t parameters);
     bool takeParameters();
@@ -251,6 +270,28 @@ class System {
     void clear(Process&);
     void exit(uint16_t status);
     Process* process(uint32_t id);
+
+    // services.cpp
+    static uint32_t moduleCrc(uint32_t at, uint32_t size, uint32_t crc);
+    static void sealModule(uint32_t at, uint32_t size);
+    Error time();
+    Error date(bool toJulian);
+    Error bitMap(uint16_t code);
+    Error parseName();
+    Error compareNames();
+    Error crc(bool module);
+    Error dataModule();
+    Error freeMemory();
+    Error resize();
+    Error copyMemory();
+    Error alarm();
+    void ring();
+
+    // events.cpp
+    Event* eventOf(uint32_t id);
+    Error event();
+    bool waited();
+    bool wakeable() const;
 
     // play.cpp
     Error startPlay(Path& path);
@@ -279,12 +320,10 @@ class System {
     Error displayControl();
     Error cursorControl();
     Error pointer(Path&, bool set);
-    Error event();
     void stopAt(const char* group, uint32_t function);
     // For what can be left out: says so once for each, and the program goes on.
     Error without(const char* name, uint32_t function = 0xffff);
 
-    Error time();
     Error sleep();
     bool alone();
     Error begin(uint32_t module, const char* parameters);
@@ -292,6 +331,7 @@ class System {
     // Signals. They wait in a queue until the program may take them: between two of
     // its instructions, but not in the middle of a system call.
     static constexpr Error c_restored = 0xfffe;  // the registers are right already
+    static constexpr Error c_carry = 0xfffd;     // an error without a number, by the carry alone
     void send(uint16_t signal, uint16_t process);
     bool signaled() const { return m_self.awake || (m_self.signals && !m_self.masked); }
     void intercept();
@@ -306,7 +346,7 @@ class System {
     bool m_shown = false, m_trace = false, m_stopped = false, m_exited = false, m_event = false;
     int m_lines = 240;
 
-    static constexpr unsigned c_blocks = 128, c_files = 16, c_open = 48, c_modules = 32, c_tables = 32, c_pointers = 2, c_maps = 32;
+    static constexpr unsigned c_blocks = 128, c_files = 16, c_open = 48, c_modules = 32, c_tables = 32, c_pointers = 2, c_maps = 32, c_alarms = 16, c_events = 16;
     static constexpr uint32_t c_lineEvent = 0x10001;
     Block m_blocks[c_blocks];
     unsigned m_blockCount = 0;
@@ -323,6 +363,9 @@ class System {
     Pointer m_pointers[c_pointers];
     Map m_maps[c_maps];
     Output m_output = {};
+    Alarm m_alarms[c_alarms];
+    uint32_t m_alarmId = 0;
+    Event m_events[c_events];
     Display m_display;
     struct {
         const char* name;

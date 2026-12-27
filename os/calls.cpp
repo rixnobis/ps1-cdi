@@ -105,9 +105,11 @@ const struct {
 } c_stats[] = {
     {0x00, "SS_Opt"},   {0x01, "SS_Ready"}, {0x02, "SS_Size"},  {0x03, "SS_Reset"}, {0x05, "SS_Pos"},
     {0x06, "SS_EOF"},   {0x0e, "SS_DevNm"}, {0x0f, "SS_FD"},    {0x1a, "SS_SSig"},  {0x1b, "SS_Relea"},
-    {0x1c, "SS_Attr"},  {0x20, "SS_FDInf"}, {0x2c, "SS_Path"},  {0x2d, "SS_Play"},  {0x31, "SS_Abort"},
+    {0x1c, "SS_Attr"},  {0x20, "SS_FDInf"}, {0x2c, "SS_Path"},  {0x2d, "SS_Play"},  {0x2e, "SS_Header"},
+    {0x2f, "SS_Raw"},   {0x30, "SS_Seek"},  {0x31, "SS_Abort"}, {0x34, "SS_Eject"}, {0x35, "SS_Mount"}, {0x38, "SS_Disable"}, {0x39, "SS_Enable"},
     {0x32, "SS_CDDA"},  {0x33, "SS_Pause"}, {0x36, "SS_Stop"},  {0x37, "SS_Cont"},  {0x3a, "SS_ReadToc"},
     {0x3b, "SS_SM"},    {0x3c, "SS_SD"}, {0x3d, "SS_SC"},    {0x51, "SS_DM"},    {0x52, "SS_GC"},    {0x53, "SS_RG"},
+    {0x58, "SS_VIQ"},   {0x5a, "SS_SLink"}, {0x5b, "SS_KB"},
     {0x54, "SS_DP"},    {0x55, "SS_DR"},       {0x56, "SS_DC"},    {0x57, "SS_CO"},    {0x59, "SS_PT"},
 };
 

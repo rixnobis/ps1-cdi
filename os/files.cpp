@@ -433,6 +433,19 @@ uint16_t System::setStat() {
                 m_play.paused = true;
                 if (!mapHeard()) m_platform.silence();
                 return 0;
+            case stat::Disable:  // the buttons on the front of a player
+            case stat::Enable:
+                return 0;
+            case stat::Seek: {
+                const uint32_t status = m_cpu.a[0];
+                if ((status & 1) || !range(status, 4)) return error::IllegalParameter;
+                if (m_play.path) return error::DeviceBusy;
+                p.position = m_cpu.d[2];
+                p.foreign = 0;
+                Guest::put16(status, 1);
+                send(Guest::get16(status + 2), m_self.id);
+                return 0;
+            }
             case stat::CDDA: {
                 // It is over at once.
                 const uint32_t status = m_cpu.a[0];

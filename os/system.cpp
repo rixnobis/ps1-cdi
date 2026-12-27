@@ -68,6 +68,8 @@ void System::reset() {
     for (auto& w : m_without) w.name = nullptr;
     m_platform.attenuation(0x00ff00ff);
     m_lineSignal = 0;
+    for (auto& l : m_alarms) l.owner = 0;
+    for (auto& e : m_events) e = {};
     m_shown = false;
     m_play = {};
     m_mount = Mount::None;
@@ -111,7 +113,9 @@ void System::stop(const char* what) {
 void System::describeResult(uint16_t e) {
     Line<120> line;
     line.text("  ->");
-    if (e) {
+    if (e == c_carry) {
+        line.text(" carry");
+    } else if (e) {
         line.text(" error ");
         if (e >> 8) line.dec(e >> 8).put(':');
         line.dec(e & 255);
@@ -143,11 +147,11 @@ void System::describe(uint16_t code) {
     Line<160> line;
     const CallInfo* info = callInfo(code);
     if (!info) {
-        line.text("call ").hex(code, 2);
+        line.hex(code, 2).text(" is no call that is known");
         m_platform.note(line.c_str());
         return;
     }
-    line.text(info->name).put('(');
+    line.hex(code, 2).put(' ').text(info->name).put('(');
     const char* p = info->inputs;
     while (*p) {
         const bool address = p[0] == 'a';
@@ -164,11 +168,8 @@ void System::describe(uint16_t code) {
                 p++;
                 break;
             case 'c':
-                if (const char* name = statName(v)) {
-                    line.text(name);
-                } else {
-                    line.hex(v & 0xffff);
-                }
+                line.hex(v & 0xffff, 2);
+                if (const char* name = statName(v)) line.put(' ').text(name);
                 p++;
                 break;
             case 's':
@@ -200,6 +201,7 @@ constexpr int32_t c_callCost = 10;
 System::Status System::run(int32_t instructions) {
     if (m_exited) return Status::Exited;
     if (m_stopped) return Status::Stopped;
+    ring();
     play();
     playMap();
     if (m_self.wait == Wait::Until) {
@@ -210,10 +212,7 @@ System::Status System::run(int32_t instructions) {
         m_self.wait = Wait::Nothing;
     }
     if (m_self.wait == Wait::Event) {
-        // A signal ends this too, and the value of the event is still a zero then.
-        if (!m_event && !signaled()) return Status::Waiting;
-        m_cpu.d[1] = m_event;
-        m_self.awake = false;
+        if (!waited()) return Status::Waiting;
         m_self.wait = Wait::Nothing;
     }
     if (m_self.wait == Wait::Boot) {
@@ -254,6 +253,7 @@ System::Status System::run(int32_t instructions) {
             if (m_lowReads++ < 4) {
                 Line<80> line;
                 line.text("reads address ").hex(m_cpu.low - 1).text(" at ").hex(m_cpu.at);
+                if (m_cpu.at - m_self.module < Guest::size) line.text(" (module + ").hex(m_cpu.at - m_self.module).text(")");
                 m_platform.note(line.text(", gets zero").c_str());
             }
             m_cpu.low = 0;
@@ -304,7 +304,7 @@ void System::finish(uint16_t e) {
     if (e == c_restored) return;
     m_cpu.c = e != 0;
     if (m_trace) describeResult(e);
-    if (e) m_cpu.d[1] = (m_cpu.d[1] & 0xffff0000) | e;
+    if (e && e != c_carry) m_cpu.d[1] = (m_cpu.d[1] & 0xffff0000) | e;
 }
 
 uint16_t System::dispatch(uint16_t code) {
@@ -397,6 +397,9 @@ uint16_t System::dispatch(uint16_t code) {
         case call::SetPriority:
         case call::SetTime:
         case call::SetUser:
+        case call::Suspend:
+        case call::Attach:
+        case call::Detach:
         case call::CacheControl:
             return without(callInfo(code)->name);
         case call::Link:
@@ -406,6 +409,34 @@ uint16_t System::dispatch(uint16_t code) {
         case call::UnLink:
             if (!fileOf(a[2])) return error::ModuleNotFound;
             unlink(a[2]);
+            return 0;
+        case call::UnLoad:
+            return unload();
+        case call::Mem:
+            return resize();
+        case call::PrsNam:
+            return parseName();
+        case call::CmpNam:
+            return compareNames();
+        case call::SchBit:
+        case call::AllBit:
+        case call::DelBit:
+            return bitMap(code);
+        case call::CRC:
+        case call::SetCRC:
+            return crc(code == call::SetCRC);
+        case call::GBlkMp:
+            return freeMemory();
+        case call::CpyMem:
+            return copyMemory();
+        case call::Julian:
+        case call::Gregor:
+            return date(code == call::Julian);
+        case call::DatMod:
+            return dataModule();
+        case call::Alarm:
+            return alarm();
+        case call::Trans:  // there is only one bus
             return 0;
         case call::Dup:
         case call::Create:
@@ -424,27 +455,8 @@ uint16_t System::dispatch(uint16_t code) {
             return callPath(code);
     }
     describe(code);
-    stop("this system call is not there yet");
-    return 0;
-}
-
-// The clock starts at midnight of January 1st, 1995, a Sunday.
-uint16_t System::time() {
-    auto& d = m_cpu.d;
-    constexpr uint32_t c_julian = 2449719, c_weekday = 0;
-    const uint32_t format = d[0] & 0xffff, now = m_platform.ticks(), seconds = now / 100;
-    const uint32_t days = seconds / 86400, second = seconds % 86400;
-    if (format > 3) return error::IllegalParameter;
-    if (format & 1) {
-        d[0] = second;
-        d[1] = c_julian + days;
-    } else {
-        // A PlayStation is not left on for a month.
-        d[0] = (second / 3600) << 16 | (second / 60 % 60) << 8 | second % 60;
-        d[1] = 1995 << 16 | 1 << 8 | (1 + days);
-    }
-    d[2] = (c_weekday + days) % 7;
-    if (format & 2) d[3] = 100 << 16 | now % 100;
+    const CallInfo* const info = callInfo(code);
+    stop(Line<64>().text(info ? info->name : "The system").text(", call ").hex(code, 2).text(", is not there yet").c_str());
     return 0;
 }
 
@@ -462,7 +474,7 @@ uint16_t System::sleep() {
         m_self.awake = false;
         return 0;
     }
-    if (m_self.forever && !m_play.path && !m_output.map && !m_lineSignal && !m_pointers[0].signal && !m_pointers[1].signal) {
+    if (m_self.forever && !wakeable()) {
         stop("F$Sleep with no end, and nothing can wake the program up");
         return 0;
     }

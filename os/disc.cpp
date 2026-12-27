@@ -281,7 +281,7 @@ uint16_t System::find(const char* name, unsigned from, Path& path, unsigned& num
 // Opens a name without a device in front of it, or with /cd.
 uint16_t System::openDisc(const char* name, uint8_t mode, Path& path) {
     if (m_mount != Mount::Done) return error::PathNotFound;
-    if (mode & 2) return error::WriteProtect;
+    if (mode & 2) return error::BadMode;
     unsigned from = mode & 4 ? m_self.execution : m_self.working;
     if (name[0] == '/') {
         name += 3;

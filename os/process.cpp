@@ -42,48 +42,50 @@ enum { M_Size = 4, M_Name = 0x0c, M_Type = 0x12, M_Attributes = 0x14, M_Entry = 
 
 char lower(char c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 
-uint32_t moduleCrc(uint32_t at, uint32_t size) {
-    uint32_t crc = 0xffffff;
-    while (size--) {
-        crc ^= Guest::get8(at++) << 16;
-        for (int i = 0; i < 8; i++) crc = (crc << 1) ^ ((crc & 0x800000) ? 0x800063 : 0);
-        crc &= 0xffffff;
-    }
-    return crc;
-}
+}  // namespace
 
 // Whether there is a good module, in so much memory.
-uint16_t check(uint32_t at, uint32_t room) {
+uint16_t System::check(uint32_t at, uint32_t room) {
     if (room < 0x30 || Guest::get16(at) != 0x4afc) return error::BadModuleId;
     uint32_t parity = 0;
     for (int i = 0; i < 0x30; i += 2) parity ^= Guest::get16(at + i);
     if (parity != 0xffff) return error::BadModuleHeader;
     const uint32_t size = Guest::get32(at + M_Size);
     if (size > room || size < 0x30) return error::BadModuleId;
-    return moduleCrc(at, size) == 0x800fe3 ? 0 : error::BadModuleCrc;
+    return moduleCrc(at, size, 0xffffff) == 0x800fe3 ? 0 : error::BadModuleCrc;
 }
 
-}  // namespace
-
-// Notes what is in a file that has just been read to guest memory.
+// Notes what is in a file that has just been read to guest memory. Of two modules with the same name
+// and type only the one with the higher revision can be found by it, and the older one of equals.
 uint16_t System::addModules(uint32_t at, uint32_t size) {
     if (const Error e = check(at, size)) return e;
     for (auto& f : m_modules) {
         if (f.at) continue;
-        f.at = at;
-        f.links = 0;
-        uint32_t end = 0;
+        uint32_t end = 0, hidden = 0;
+        unsigned count = 0;
         do {
+            const uint32_t module = at + end, type = Guest::get16(module + M_Type);
+            char name[64];
+            uint32_t behind;
+            const bool named = range(module + Guest::get32(module + M_Name), 1) && pathName(module + Guest::get32(module + M_Name), name, sizeof(name), &behind);
             if (m_trace) {
-                Line<96> line;
-                line.text("  module ");
-                for (uint32_t n = at + end + Guest::get32(at + end + M_Name); range(n, 1) && Guest::get8(n) > 32; n++) line.put(Guest::get8(n));
-                line.text(" at ").hex(at + end).text(", type ").hex(Guest::get16(at + end + M_Type), 4);
-                m_platform.note(line.text(", size ").hex(Guest::get32(at + end + M_Size)).c_str());
+                Line<120> line;
+                line.text("  module ").text(named ? name : "?").text(" at ").hex(module).text(", type ").hex(type, 4);
+                m_platform.note(line.text(", size ").hex(Guest::get32(module + M_Size)).c_str());
             }
-            end += (Guest::get32(at + end + M_Size) + 1) & ~1;
-        } while (end < size && !check(at + end, size - end));
-        f.size = end;
+            const uint32_t other = named ? findModule(name, type) : 0;
+            if (other) {
+                const bool newer = (Guest::get16(module + M_Attributes) & 255) > (Guest::get16(other + M_Attributes) & 255);
+                if (newer) {
+                    hide(other);
+                } else {
+                    hidden |= 1u << count;
+                }
+                if (m_trace) m_platform.note(newer ? "  a newer one of this name" : "  the one of this name that is there already stays");
+            }
+            end += (Guest::get32(module + M_Size) + 1) & ~1;
+        } while (++count < 32 && end < size && !check(at + end, size - end));
+        f = {at, end, hidden, 0};
         if (m_trace && end < size) {
             Line<64> line;
             line.text("  then ").hex(size - end).text(" bytes, error ").dec(check(at + end, size - end));
@@ -99,10 +101,14 @@ uint16_t System::addModules(uint32_t at, uint32_t size) {
     return error::MemoryFull;
 }
 
-// The address of a module with this name in memory, or 0.
-uint32_t System::findModule(const char* name) const {
+// The address of a module with this name in memory, or 0. Type and language can be zero for any.
+uint32_t System::findModule(const char* name, uint32_t type) const {
     for (const auto& f : m_modules) {
-        for (uint32_t n = 0; f.at && n < f.size; n += (Guest::get32(f.at + n + M_Size) + 1) & ~1) {
+        unsigned i = 0;
+        for (uint32_t n = 0; f.at && n < f.size; n += (Guest::get32(f.at + n + M_Size) + 1) & ~1, i++) {
+            const uint32_t has = Guest::get16(f.at + n + M_Type);
+            if (f.hidden >> i & 1) continue;
+            if (((type >> 8) && (type >> 8) != has >> 8) || ((type & 255) && (type & 255) != (has & 255))) continue;
             uint32_t at = f.at + n + Guest::get32(f.at + n + M_Name);
             const char* c = name;
             while (*c && range(at, 1) && lower(Guest::get8(at)) == lower(*c)) at++, c++;
@@ -112,6 +118,14 @@ uint32_t System::findModule(const char* name) const {
     return 0;
 }
 
+// Nobody finds this one anymore. It stays where it is as long as it has links.
+void System::hide(uint32_t module) {
+    ModuleFile& f = *fileOf(module);
+    unsigned i = 0;
+    for (uint32_t n = f.at; n < module; n += (Guest::get32(n + M_Size) + 1) & ~1) i++;
+    f.hidden |= 1u << i;
+}
+
 System::ModuleFile* System::fileOf(uint32_t module) {
     for (auto& f : m_modules) {
         if (f.at && module - f.at < f.size) return &f;
@@ -119,9 +133,28 @@ System::ModuleFile* System::fileOf(uint32_t module) {
     return nullptr;
 }
 
+// Whether one of its modules can be found.
+bool System::news(const ModuleFile& f) const {
+    unsigned i = 0;
+    for (uint32_t n = 0; n < f.size; n += (Guest::get32(f.at + n + M_Size) + 1) & ~1, i++) {
+        if (!(f.hidden >> i & 1)) return true;
+    }
+    return false;
+}
+
+// Whether one of its modules is the program of a process.
+bool System::runs(const ModuleFile& f) {
+    const auto in = [&f](const Process& p) { return p.id && p.module - f.at < f.size; };
+    bool any = in(m_self) || in(m_child);
+    for (unsigned i = 0; i < m_depth; i++) any |= in(m_parents[i]);
+    return any;
+}
+
+// A program can unlink itself as often as it wants: its module stays until it ends. On a player that
+// memory would only be free, and nobody touches it for a while.
 void System::unlink(uint32_t module) {
     ModuleFile* const f = fileOf(module);
-    if (!f || (f->links && --f->links)) return;
+    if (!f || (f->links && --f->links) || runs(*f)) return;
     release(f->at);
     f->at = 0;
 }
@@ -146,7 +179,19 @@ uint16_t System::loadFile(const char* name, unsigned from) {
     Error e = readDisc(m_boot, m_loaded, m_boot.size, false);
     if (e == c_again) return e;
     if (!e) e = addModules(m_loaded, m_boot.size);
-    if (e) release(m_loaded);
+    if (e) {
+        release(m_loaded);
+    } else if (fileOf(m_loaded)->hidden & 1) {
+        // The one that counts is another one.
+        const uint32_t type = Guest::get16(m_loaded + M_Type);
+        char known[64];
+        uint32_t end;
+        pathName(m_loaded + Guest::get32(m_loaded + M_Name), known, sizeof(known), &end);
+        const uint32_t there = findModule(known, type);
+        // What else is in the file can be found until somebody unlinks that. A file with nothing new goes.
+        if (!news(*fileOf(m_loaded))) unlink(m_loaded);
+        m_loaded = there;
+    }
     m_boot.kind = Kind::Closed;
     return e;
 }
@@ -213,6 +258,7 @@ uint16_t System::start(Process& p, uint32_t module, uint32_t extra, uint32_t len
     cpu.a[7] = text;
     cpu.pc = module + entry;
     p.module = module;
+    p.base = base;
     fileOf(module)->links++;
     return 0;
 }
@@ -291,6 +337,9 @@ void System::clear(Process& p) {
         m_platform.silence();
     }
     if (m_lineOwner == p.id) m_lineSignal = 0;
+    for (auto& l : m_alarms) {
+        if (l.owner == p.id) l.owner = 0;
+    }
     for (auto& q : m_pointers) {
         if (q.owner == p.id) q.signal = 0;
     }
@@ -309,8 +358,10 @@ void System::exit(uint16_t status) {
         return;
     }
     const uint16_t id = m_self.id;
+    const uint32_t module = m_self.module;
     clear(m_self);
-    unlink(m_self.module);
+    m_self.module = 0;
+    unlink(module);
     if (m_child.id) {
         m_self = m_child;
         m_child.id = 0;
@@ -336,7 +387,9 @@ uint16_t System::chain() {
         m_self.path[i] = c_closed;
     }
     releaseAll(m_self.id);
-    unlink(m_self.module);
+    const uint32_t before = m_self.module;
+    m_self.module = 0;
+    unlink(before);
     m_self.handler = m_self.signals = m_self.masked = 0;
     m_self.awake = false;
     const Error e = start(m_self, module, extra, length);
@@ -361,10 +414,8 @@ uint16_t System::link(bool load) {
     } else {
         char name[64];
         if (!pathName(m_cpu.a[0], name, sizeof(name), &end)) return error::BadPathName;
-        module = findModule(name);
+        module = findModule(name, d[0] & 0xffff);
         if (!module) return error::ModuleNotFound;
-        const uint32_t type = Guest::get16(module + M_Type), wanted = d[0] & 0xffff;
-        if (((wanted >> 8) && (wanted >> 8) != type >> 8) || ((wanted & 255) && (wanted & 255) != (type & 255))) return error::ModuleNotFound;
     }
     fileOf(module)->links++;
     d[0] = Guest::get16(module + M_Type);
@@ -372,6 +423,17 @@ uint16_t System::link(bool load) {
     m_cpu.a[0] = end;
     m_cpu.a[1] = module + Guest::get32(module + M_Entry);
     m_cpu.a[2] = module;
+    return 0;
+}
+
+uint16_t System::unload() {
+    char name[64];
+    uint32_t end;
+    if (!pathName(m_cpu.a[0], name, sizeof(name), &end)) return error::BadPathName;
+    const uint32_t module = findModule(name, m_cpu.d[0] & 0xffff);
+    if (!module) return error::ModuleNotFound;
+    unlink(module);
+    m_cpu.a[0] = end;
     return 0;
 }
 

@@ -29,7 +29,7 @@ def white(data):
 
 
 r = lambda n: open(os.path.join(here, n), 'rb').read()
-files = [('FAMILY', r('family.mod')), ('PAIR', r('pair.mod')), ('TWO', r('white.mod') + r('pairdata.mod')), ('WHITE', r('white.mod')), ('PICTURES/FOX.RL7', r('fox.rl7')),
+files = [('FAMILY', r('family.mod')), ('PAIR', r('pair.mod')), ('TWO', r('white.mod') + r('pairdata.mod')), ('SAME', r('pairsame.mod')), ('NEW', r('pairnew.mod')), ('WHITE', r('white.mod')), ('PICTURES/FOX.RL7', r('fox.rl7')),
          ('PICTURES/WHITE.PAL', white(r('fox.pal')))]
 
 if __name__ == '__main__':

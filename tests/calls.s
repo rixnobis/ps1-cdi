@@ -1,0 +1,347 @@
+| Checks the kernel's smaller calls: dates, names, bit maps, checksums, data modules, memory, events
+| and alarms, and a process that unlinks its own module. Writes a line for each check and ends with
+| the number of the ones that failed.
+
+        .equ    I_WritLn, 0x8c
+        .equ    F_Exit, 0x06
+
+        .macro  os call
+        trap    #0
+        .word   \call
+        .endm
+
+| After a call: the error, or zero, has to be this. Prints the line.
+        .macro  want error, text
+        movem.l %d1/%d2/%a1,-(%sp)
+        bcs     9001f
+        moveq   #0,%d1
+9001:   lea     (9002f,%pc),%a1
+        move.l  #\error,%d2
+        bsr     result
+        bra     9003f
+9002:   .ascii  "\text\r"
+        .balign 2
+9003:   movem.l (%sp)+,%d1/%d2/%a1
+        .endm
+| The same for a register that has to be equal to a number.
+        .macro  equal register, value, text
+        movem.l %d1/%d2/%a1,-(%sp)
+        move.l  \register,%d1
+        move.l  #\value,%d2
+        lea     (9002f,%pc),%a1
+        bsr     result
+        bra     9003f
+9002:   .ascii  "\text\r"
+        .balign 2
+9003:   movem.l (%sp)+,%d1/%d2/%a1
+        .endm
+
+        .text
+module: .word   0x4afc,1
+        .long   0,0,name - module
+        .word   0x0555,0x0101,0x8001,1
+        .space  0x16
+        .word   0
+        .long   start - module,0,8192,512,0,0
+
+| The program's data, from a6.
+        .equ    failed, -0x8000
+        .equ    event, failed + 4
+        .equ    count, failed + 8
+        .equ    where, failed + 12
+        .equ    buffer, failed + 16
+
+start:  cmp.b   #'c',(%a5)              | a child of this one
+        beq     child
+        clr.w   (failed,%a6)
+
+        moveq   #1,%d0
+        os      0x15                    | F$Time, seconds and a Julian day
+        equal   %d1, 2449718, "the first day"
+        equal   %d2, 0, "is a Sunday"
+        move.l  #0x00173b3b,%d0
+        move.l  #0x07d0021d,%d1
+        os      0x20                    | F$Julian
+        want    0, "February 29th, 2000"
+        move.l  #0x00173b3b,%d0
+        move.l  #0x07d0021d,%d1
+        os      0x20
+        equal   %d0, 86399, "its last second"
+        equal   %d1, 2451603, "its day"
+        os      0x54                    | F$Gregor
+        equal   %d0, 0x00173b3b, "and back, the time"
+        equal   %d1, 0x07d0021d, "the date"
+
+        lea     (path,%pc),%a0
+        os      0x10                    | F$PrsNam
+        equal   %d1, 2, "the first name of a path"
+        and.l   #255,%d0
+        equal   %d0, '/', "what ends it"
+        suba.l  %a0,%a1
+        equal   %a1, 2, "and where"
+        lea     (path + 8,%pc),%a0
+        os      0x10
+        want    235, "no name"
+
+        moveq   #5,%d1
+        lea     (pattern,%pc),%a0
+        lea     (target,%pc),%a1
+        os      0x11                    | F$CmpNam
+        want    0, "a*c?E is like ABCcde"
+        moveq   #4,%d1
+        os      0x11
+        want    165, "a*c? is not"
+
+        lea     (buffer,%a6),%a0
+        clr.l   (%a0)
+        clr.l   (4,%a0)
+        moveq   #5,%d0
+        moveq   #9,%d1
+        os      0x13                    | F$AllBit
+        move.l  (buffer,%a6),%d2
+        equal   %d2, 0x07fc0000, "set 9 bits"
+        moveq   #7,%d0
+        moveq   #2,%d1
+        os      0x14                    | F$DelBit
+        move.l  (buffer,%a6),%d2
+        equal   %d2, 0x067c0000, "clear 2 of them"
+        lea     (buffer + 4,%a6),%a1
+        moveq   #0,%d0
+        moveq   #6,%d1
+        os      0x12                    | F$SchBit
+        equal   %d0, 14, "find 6"
+        moveq   #0,%d0
+        moveq   #40,%d1
+        os      0x12
+        bcs     1f
+        moveq   #0,%d1
+1:      equal   %d1, 18, "no 40, but 18"
+
+        lea     (module,%pc),%a0
+        move.l  (4,%a0),%d0
+        moveq   #-1,%d1
+        os      0x17                    | F$CRC
+        equal   %d1, 0xff800fe3, "this module's checksum"
+
+        move.l  #100,%d0
+        move.w  #0x8001,%d1
+        move.w  #0x0333,%d2
+        moveq   #0,%d3
+        lea     (shared,%pc),%a0
+        os      0x25                    | F$DatMod
+        want    0, "a data module"
+        move.l  #0x12345678,(%a1)
+        movea.l %a2,%a3
+        movea.l %a2,%a0
+        os      0x26                    | F$SetCRC
+        moveq   #-1,%d1
+        move.l  (4,%a3),%d0
+        os      0x17
+        equal   %d1, 0xff800fe3, "sealed again"
+        moveq   #0,%d0
+        lea     (shared,%pc),%a0
+        os      0x00                    | F$Link
+        equal   (%a1), 0x12345678, "linked, with its data"
+        moveq   #0,%d0
+        lea     (shared,%pc),%a0
+        os      0x1d                    | F$UnLoad
+        want    0, "unlinked by its name"
+        moveq   #0,%d0
+        lea     (shared,%pc),%a0
+        os      0x1d
+        want    0, "again"
+        moveq   #0,%d0
+        lea     (shared,%pc),%a0
+        os      0x1d
+        want    221, "it is gone"
+
+        moveq   #0,%d0
+        os      0x07                    | F$Mem
+        move.l  %d0,%d4
+        move.l  %a1,%d5
+        add.l   #4096,%d0
+        os      0x07
+        want    0, "more memory"
+        suba.l  %d5,%a1
+        equal   %a1, 4096, "4096 bytes of it"
+        moveq   #0,%d0
+        moveq   #20,%d1
+        lea     (buffer,%a6),%a0
+        os      0x19                    | F$GBlkMp
+        want    0, "a map of free memory"
+        move.l  (buffer + 4,%a6),%d6
+        bsr     largest
+        cmp.l   %d6,%d0
+        bcc     1f
+        move.l  %d6,%d0
+1:      sub.l   %d6,%d0
+        equal   %d0, 0, "no piece is larger than the largest"
+
+        moveq   #3,%d0
+        moveq   #2,%d1
+        moveq   #-1,%d2
+        moveq   #2,%d3
+        lea     (bell,%pc),%a0
+        os      0x53                    | F$Event, create
+        move.l  %d0,(event,%a6)
+        want    0, "an event"
+        moveq   #2,%d1
+        lea     (bell,%pc),%a0
+        os      0x53
+        want    169, "not a second one of that name"
+        move.l  (event,%a6),%d0
+        moveq   #4,%d1
+        moveq   #1,%d2
+        moveq   #9,%d3
+        os      0x53                    | wait
+        equal   %d1, 3, "wait for 1 to 9, there is a 3"
+        move.l  (event,%a6),%d0
+        moveq   #8,%d1
+        os      0x53                    | signal
+        move.l  (event,%a6),%d0
+        moveq   #6,%d1
+        os      0x53                    | read
+        equal   %d1, 4, "one less and two more"
+        move.l  (event,%a6),%d0
+        moveq   #11,%d1
+        moveq   #-4,%d2
+        os      0x53                    | set it 4 lower
+        move.l  (event,%a6),%d0
+        moveq   #6,%d1
+        os      0x53
+        equal   %d1, 0, "set to nothing"
+
+| An alarm whose routine signals the event that the program waits for.
+        clr.l   (count,%a6)
+        lea     (routine,%pc),%a0
+        os      0x09                    | F$Icpt
+        moveq   #0,%d0
+        moveq   #2,%d1
+        move.l  #300,%d2
+        moveq   #5,%d3
+        os      0x56                    | F$Alarm, again and again
+        move.l  %d0,(where,%a6)
+        want    0, "an alarm"
+1:      move.l  (event,%a6),%d0
+        moveq   #4,%d1
+        moveq   #6,%d2
+        moveq   #100,%d3
+        os      0x53
+        cmp.l   #6,%d1
+        blt     1b
+        move.l  (count,%a6),%d4
+        equal   %d4, 3, "it rang three times"
+        move.l  (where,%a6),%d0
+        moveq   #0,%d1
+        os      0x56
+        want    0, "and is taken back"
+        move.l  (where,%a6),%d0
+        moveq   #0,%d1
+        os      0x56
+        want    225, "only once"
+        moveq   #12,%d0
+        os      0x0a                    | F$Sleep
+        move.l  (count,%a6),%d4
+        equal   %d4, 3, "it is quiet now"
+        moveq   #3,%d1
+        lea     (bell,%pc),%a0
+        os      0x53                    | delete
+        want    169, "an event in use stays"
+        move.l  (event,%a6),%d0
+        moveq   #1,%d1
+        os      0x53
+        moveq   #3,%d1
+        lea     (bell,%pc),%a0
+        os      0x53
+        want    0, "a free one goes"
+
+| A process of this module that unlinks it more often than it was linked.
+        bsr     largest
+        move.l  %d0,%d6
+        moveq   #0,%d0
+        moveq   #0,%d1
+        moveq   #2,%d2
+        moveq   #3,%d3
+        moveq   #0,%d4
+        lea     (name,%pc),%a0
+        lea     (letter,%pc),%a1
+        os      0x03                    | F$Fork
+        want    0, "a second process"
+        os      0x04                    | F$Wait
+        equal   %d1, 7, "it unlinked itself and went on"
+        bsr     largest
+        sub.l   %d6,%d0
+        equal   %d0, 0, "all memory is back"
+
+        move.w  (failed,%a6),%d1
+        bne     9f
+        lea     (good,%pc),%a0
+        moveq   #1,%d0
+        moveq   #80,%d1
+        os      I_WritLn
+        moveq   #0,%d1
+9:      os      F_Exit
+
+child:  moveq   #5,%d7
+1:      moveq   #0,%d0
+        lea     (name,%pc),%a0
+        os      0x1d
+        subq.l  #1,%d7
+        bne     1b
+        moveq   #7,%d1
+        os      F_Exit
+
+routine: addq.l #1,(count,%a6)
+        move.l  (event,%a6),%d0
+        moveq   #8,%d1
+        os      0x53
+        os      0x1e                    | F$RTE
+
+| The largest free piece of memory, in d0.
+largest: movem.l %d1/%a2,-(%sp)
+        moveq   #-1,%d0
+        os      0x28                    | F$SRqMem
+        move.l  %d0,-(%sp)
+        os      0x29                    | F$SRtMem
+        move.l  (%sp)+,%d0
+        movem.l (%sp)+,%d1/%a2
+        rts
+
+result: movem.l %d0-%d7/%a0-%a3,-(%sp)
+        lea     (ok,%pc),%a0
+        cmp.l   #0x10000,%d2
+        bcc     1f
+        and.l   #0xffff,%d1             | only the low word of an error counts
+1:      cmp.l   %d1,%d2
+        beq     2f
+        addq.w  #1,(failed,%a6)
+        lea     (bad,%pc),%a0
+2:      lea     (buffer + 6000,%a6),%a2
+        movea.l %a2,%a3
+        moveq   #4 - 1,%d0
+3:      move.b  (%a0)+,(%a2)+
+        dbra    %d0,3b
+4:      move.b  (%a1)+,(%a2)+
+        cmp.b   #13,(-1,%a2)
+        bne     4b
+        movea.l %a3,%a0
+        moveq   #1,%d0
+        moveq   #80,%d1
+        os      I_WritLn
+        movem.l (%sp)+,%d0-%d7/%a0-%a3
+        rts
+
+
+        .balign 2
+ok:     .ascii  "ok  "
+bad:    .ascii  "BAD "
+good:   .ascii  "No check failed.\r"
+letter: .ascii  "c\r"
+path:   .asciz  "/nv/a.b/!"
+pattern: .ascii "a*c?E"
+target: .asciz  "ABCcde"
+shared: .asciz  "Shared_Data"
+bell:   .asciz  "bell"
+name:   .asciz  "calls"
+        .balign 2
+end:

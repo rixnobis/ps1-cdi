@@ -79,6 +79,23 @@ bool System::release(uint32_t at) {
     return false;
 }
 
+// Makes a block larger where it is, and returns how large it is then, or 0.
+uint32_t System::extend(uint32_t at, uint32_t size) {
+    if (size > Guest::size) return 0;
+    size = (size + 15) & ~15;
+    for (unsigned i = 0; i < m_blockCount; i++) {
+        Block& b = m_blocks[i];
+        if (!b.used || b.at != at) continue;
+        if (size <= b.size) return b.size;
+        const uint32_t more = size - b.size;
+        if (i + 1 == m_blockCount || m_blocks[i + 1].used || m_blocks[i + 1].size <= more) return 0;
+        m_blocks[i + 1].at += more;
+        m_blocks[i + 1].size -= more;
+        return b.size = size;
+    }
+    return 0;
+}
+
 // All that a process has, when it ends, and with that the tables and maps in it.
 void System::releaseAll(uint16_t owner) {
     for (unsigned i = 0; i < m_blockCount;) {

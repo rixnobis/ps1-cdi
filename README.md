@@ -24,8 +24,9 @@ It is early. What works today, checked on a SCPH-1001 if not said otherwise:
 - the ADPCM sound that a program plays that way or out of its memory (sound maps, `SS_SM` and `SS_SD`), at 37800 and 18900 Hz, with 4 and 8 bits, stereo and mono (`tests/song.s`). The
   sound chip's voices take the same kind of data in another order, so nothing is decoded;
 - a second process that shows something while the first one waits for it (`F$Fork`, `F$Wait`, `F$Chain`), and program modules by
-  their names (`F$Load`, `F$Link`). Two foxes take turns that way (`tests/family.py`). Processes that run at the same time are not there;
-- signals, and a routine of the program that takes them;
+  their names (`F$Load`, `F$Link`, `F$UnLoad`), where the higher revision of two replaces the other. Two foxes take turns that
+  way (`tests/family.py`). Processes that run at the same time are not there;
+- signals and a routine of the program that takes them, alarms, events, and the kernel's smaller calls: `tests/calls.s` checks 43 things about those;
 - memory, time, sleep, the terminal (text on the screen and on the debug output), and files in `/nvr`, which are kept
   in memory and lost at power-off;
 - pictures made with the display control calls (`SS_DC`): both planes, 4, 7 and 8 bits per pixel, the colors, color keys,
@@ -118,7 +119,7 @@ pcsx-redux -iso disc.cue -loadexe cdi.ps-exe -run
 
 or open the image with `File` / `Open Disk Image` and then the loader with `File` / `Open Binary`. The image has to be a `.bin` of whole
 sectors, 2352 bytes each, alone or with its `.cue`; a CHD is not read. If its `.cue` says `CDI/2352` for a track, change that to `MODE2/2352`. When a program wants something that is not there,
-the loader stops, and the first lines on the screen say what: the name of the system call with its numbers, or the group and
+the loader stops, and the first lines on the screen say what: the name and number of the system call with its registers, or the group and
 number of a function. Things that a program can do without are left out, with a line about it, and
 the list of them comes with the stop. `cdi-trace.ps-exe` prints every system call before that, on the debug output.
 

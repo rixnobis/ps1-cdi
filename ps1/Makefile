@@ -20,10 +20,12 @@ video.cpp \
 ../os/calls.cpp \
 ../os/disc.cpp \
 ../os/display.cpp \
+../os/events.cpp \
 ../os/files.cpp \
 ../os/memory.cpp \
 ../os/play.cpp \
 ../os/process.cpp \
+../os/services.cpp \
 ../os/sound.cpp \
 ../os/system.cpp \
 ../os/video.cpp \
