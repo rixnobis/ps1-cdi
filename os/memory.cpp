@@ -1,0 +1,81 @@
+/*
+
+MIT License
+
+Copyright (c) 2026 PCSX-Redux authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+*/
+
+#include "os/system.hh"
+
+namespace cdi {
+
+// First fit over a sorted list that covers all of guest memory.
+
+void System::resetMemory() {
+    m_blocks[0] = {Guest::low, Guest::size, false};
+    m_blockCount = 1;
+}
+
+uint32_t System::allocate(uint32_t size) {
+    if (size == 0 || size > Guest::size) return 0;
+    size = (size + 15) & ~15;
+    for (unsigned i = 0; i < m_blockCount; i++) {
+        Block& b = m_blocks[i];
+        if (b.used || b.size < size) continue;
+        if (b.size != size) {
+            if (m_blockCount == c_blocks) return 0;
+            for (unsigned j = m_blockCount++; j > i + 1; j--) m_blocks[j] = m_blocks[j - 1];
+            m_blocks[i + 1] = {b.at + size, b.size - size, false};
+            b.size = size;
+        }
+        b.used = true;
+        return b.at;
+    }
+    return 0;
+}
+
+uint32_t System::largest() const {
+    uint32_t best = 0;
+    for (unsigned i = 0; i < m_blockCount; i++) {
+        if (!m_blocks[i].used && m_blocks[i].size > best) best = m_blocks[i].size;
+    }
+    return best;
+}
+
+bool System::release(uint32_t at) {
+    for (unsigned i = 0; i < m_blockCount; i++) {
+        if (!m_blocks[i].used || m_blocks[i].at != at) continue;
+        m_blocks[i].used = false;
+        if (i + 1 < m_blockCount && !m_blocks[i + 1].used) i++;
+        // Merge block i into the one before it, as long as both are free.
+        while (i > 0 && !m_blocks[i].used && !m_blocks[i - 1].used) {
+            m_blocks[i - 1].size += m_blocks[i].size;
+            m_blockCount--;
+            for (unsigned j = i; j < m_blockCount; j++) m_blocks[j] = m_blocks[j + 1];
+            i--;
+        }
+        return true;
+    }
+    return false;
+}
+
+}  // namespace cdi

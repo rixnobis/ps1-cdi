@@ -1,0 +1,123 @@
+/*
+
+MIT License
+
+Copyright (c) 2026 PCSX-Redux authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+*/
+
+#pragma once
+
+#include <stdint.h>
+
+namespace cdi {
+
+// OS-9/68000 system calls: the word that follows a TRAP #0.
+namespace call {
+enum : uint16_t {
+    Link = 0x00,
+    UnLink = 0x02,
+    Exit = 0x06,
+    Send = 0x08,
+    Icpt = 0x09,
+    Sleep = 0x0a,
+    ID = 0x0c,
+    STrap = 0x0e,
+    PErr = 0x0f,
+    Time = 0x15,
+    RTE = 0x1e,
+    TLink = 0x21,
+    SRqMem = 0x28,
+    SRtMem = 0x29,
+    Event = 0x53,
+    SigMask = 0x57,
+    SRqCMem = 0x5c,
+    Dup = 0x82,
+    Create = 0x83,
+    Open = 0x84,
+    MakDir = 0x85,
+    ChgDir = 0x86,
+    Delete = 0x87,
+    Seek = 0x88,
+    Read = 0x89,
+    Write = 0x8a,
+    ReadLn = 0x8b,
+    WritLn = 0x8c,
+    GetStt = 0x8d,
+    SetStt = 0x8e,
+    Close = 0x8f,
+};
+}
+
+// Codes of I$GetStt and I$SetStt, in d1.w.
+namespace stat {
+enum : uint16_t {
+    Opt = 0x00,
+    Ready = 0x01,
+    Size = 0x02,
+    Pos = 0x05,
+    EndOfFile = 0x06,
+    DevNm = 0x0e,
+    FD = 0x0f,
+    Attr = 0x1c,
+    GC = 0x52,  // graphics cursor
+    DC = 0x56,  // display control
+    PT = 0x59,  // pointing device
+};
+}
+
+namespace error {
+enum : uint16_t {
+    None = 0,
+    PathTableFull = 200,
+    BadPath = 201,
+    BadMode = 203,
+    BadModuleId = 205,
+    MemoryFull = 207,
+    UnknownService = 208,
+    EndOfFile = 211,
+    NoAccess = 214,
+    BadPathName = 215,
+    PathNotFound = 216,
+    FileExists = 218,
+    ModuleNotFound = 221,
+    IllegalParameter = 225,
+    BadModuleCrc = 232,
+    NonExecutable = 234,
+    BadModuleHeader = 236,
+    WriteProtect = 242,
+    MediaFull = 248,
+    NoEvent = 168,
+    BadEvent = 167,
+};
+}
+
+// The name of a call and its input registers, as in "d0w d1 a0s": w and b
+// are sizes, s is a string. Returns nullptr when there is no such call.
+struct CallInfo {
+    uint8_t code;
+    const char* name;
+    const char* inputs;
+};
+const CallInfo* callInfo(uint16_t code);
+const char* statName(uint16_t code);
+
+}  // namespace cdi
