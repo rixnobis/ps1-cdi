@@ -3,4 +3,5 @@
 *.elf
 *.map
 *.ps-exe
+ps1/module.h
 host/out/
