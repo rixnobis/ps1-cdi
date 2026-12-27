@@ -74,7 +74,7 @@ notes, most at 18900 Hz: 1 dB at 2 to 4 kHz, 4 dB up to 7 kHz.
 
 Not there yet: RGB pictures, the drawing calls
 (`SS_DM`, `SS_DR`), the graphics cursor, CD audio, the error maps of `SS_Play`, trap handler modules, and the timing of
-the player's CPU. No commercial title runs, and none may ever.
+the player's CPU. There is no commercial disc here to test with: expect one to stop at something that is missing.
 
 ## Building
 
