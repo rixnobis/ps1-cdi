@@ -26,6 +26,8 @@ SOFTWARE.
 
 #include "os/system.hh"
 
+#include "m68k/jit.hh"
+
 #include "os/text.hh"
 
 namespace cdi {
@@ -58,6 +60,9 @@ uint16_t System::load(const uint8_t* module, uint32_t fileSize, const char* para
     if (be16(module + 0x12) != 0x0101) return error::NonExecutable;
 
     m_cpu = {};
+#ifdef M68K_JIT
+    m68k::jit::reset(m_cpu);
+#endif
     m_calls = m_instructions = m_exitCode = 0;
     m_signalHandler = 0;
     m_wait = Wait::Nothing;
@@ -215,7 +220,11 @@ System::Status System::run(int32_t instructions) {
         m_wait = Wait::Nothing;
     }
     while (true) {
+#ifdef M68K_JIT
+        const m68k::Stop why = m68k::jit::run(m_cpu, instructions);
+#else
         const m68k::Stop why = m68k::run<Guest>(m_cpu, instructions);
+#endif
         m_instructions += m68k::executed(m_cpu, instructions);
         if (why == m68k::Stop::Budget) return Status::Running;
         if (why != m68k::Stop::Trap) {

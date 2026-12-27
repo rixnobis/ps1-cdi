@@ -110,8 +110,10 @@ void Renderer::copyRows(const Display& d, int plane, int first, int last) {
     };
     for (int y = first; y <= last; y++) {
         const uint32_t from = d.start[plane][y];
-        const uint8_t* written = Guest::written + ((from >> 9) & 4095);
-        if (from == m_shown[plane][y] && !written[0] && !(((from & 511) + c_width > 512) && written[1])) {
+        // From two bytes earlier, as translated code marks a long only where it
+        // starts.
+        const uint8_t* written = Guest::written + (((from - 2) >> 9) & 4095);
+        if (from == m_shown[plane][y] && !written[0] && !((((from - 2) & 511) + c_width + 2 > 512) && written[1])) {
             flush(y);
             continue;
         }

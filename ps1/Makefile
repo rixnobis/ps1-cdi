@@ -1,5 +1,5 @@
 # make MODULE=<file> builds cdi.ps-exe with that CD-i program module in it.
-# After a change of MODULE, remove module.h.
+# After a change of MODULE, remove module.h. INTERPRETER=1 leaves the translator out.
 MODULE ?= ../tests/hello.mod
 BUILD ?= ReleaseFast
 TARGET = cdi
@@ -9,6 +9,7 @@ SRCS = \
 main.cpp \
 video.cpp \
 ../m68k/m68k.cpp \
+../m68k/jit.cpp \
 ../os/calls.cpp \
 ../os/display.cpp \
 ../os/files.cpp \
@@ -18,6 +19,9 @@ video.cpp \
 
 CPPFLAGS += -I.. -I../nugget
 CXXFLAGS = -std=c++20
+ifndef INTERPRETER
+CPPFLAGS += -DM68K_JIT
+endif
 CPPFLAGS += $(EXTRA)
 
 include ../nugget/psyqo/psyqo.mk

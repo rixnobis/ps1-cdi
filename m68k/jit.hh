@@ -1,0 +1,74 @@
+/*
+
+MIT License
+
+Copyright (c) 2026 PCSX-Redux authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+*/
+
+#pragma once
+// Runs 68000 user-mode code by translating it to the console's own CPU. It
+// does the same as m68k::run() in m68k.hh, which it uses for every instruction
+// that it can't translate, and for the ones that end in an error, so that the
+// error is described in one place only.
+//
+// Not handled: code that changes itself. Programs for this system are modules,
+// and those are constant by its rules. reset() is there for whoever loads one.
+
+#pragma once
+
+#include <stdint.h>
+
+#include "m68k/m68k.hh"
+
+namespace m68k::jit {
+
+// Drops every translation. Has to be called once before run(), after the
+// fence of GuestBus was set, and always with the State that run() gets.
+void reset(State&);
+
+// Runs `count` instructions, and up to a block more. executed() works on the
+// result as it does for the interpreter. The flags in the State that nothing
+// reads anymore may be wrong.
+Stop run(State&, int32_t count);
+
+struct Stats {
+    uint32_t blocks, words, resets, links;
+    uint32_t steps;  // instructions that went through the interpreter
+    uint32_t exits;  // returns from translated code
+};
+extern Stats g_stats;
+
+#ifdef M68K_HOST
+// For the checks on a PC. Blocks are cut at maxInstructions; threshold is how
+// often a place is reached before it is translated; flat uses FlatBus.
+extern unsigned g_maxInstructions, g_threshold;
+extern bool g_flat, g_allFlags;
+// The flags that code at pc can still read, as in the CCR.
+uint32_t liveFlags(uint32_t pc);
+// What kind of address the instruction in a word of code uses: 0 is one of
+// this program, 1 is guest memory, 2 is GuestBus::written.
+uint8_t addressKind(uint32_t at);
+// Runs the code at `entry` until it returns.
+void hostEnter(uint32_t entry, uint32_t block);
+#endif
+
+}  // namespace m68k::jit

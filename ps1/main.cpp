@@ -32,6 +32,7 @@ SOFTWARE.
 
 #include "common/hardware/counters.h"
 #include "common/syscalls/syscalls.h"
+#include "m68k/jit.hh"
 #include "module.h"
 #include "os/system.hh"
 #include "os/text.hh"
@@ -185,12 +186,25 @@ void MainScene::start(StartReason) {
 void MainScene::frame() {
     if (!m_done) {
         const uint32_t start = scanlines();
+#ifdef STATS
+        const uint32_t before = s_system.instructions();
+#endif
         cdi::System::Status status;
         do {
             status = s_system.run(2000);
         } while (status == cdi::System::Status::Running && scanlines() - start < 200);
 #ifdef STATS
-        s_busy += scanlines() - start;
+        const uint32_t took = scanlines() - start, count = s_system.instructions() - before;
+        s_busy += took;
+        if (count > 10000) {
+#ifdef M68K_JIT
+            const auto& t = m68k::jit::g_stats;
+            ramsyscall_printf("%u instructions in %u lines; so far %u interpreted, %u blocks, %u words, %u links\n", count,
+                              took, t.steps, t.blocks, t.words, t.links);
+#else
+            ramsyscall_printf("%u instructions in %u lines\n", count, took);
+#endif
+        }
 #endif
         if (status == cdi::System::Status::Exited) {
             s_console.note(cdi::Line<64>()

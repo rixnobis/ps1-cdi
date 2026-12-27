@@ -37,6 +37,14 @@ SOFTWARE.
 
 #include "os/system.hh"
 
+#ifdef M68K_JIT
+#include "m68k/jit.hh"
+#include "mips.hh"
+
+static Mips s_mips;
+void m68k::jit::hostEnter(uint32_t entry, uint32_t block) { s_mips.run(entry, block, 0); }
+#endif
+
 namespace {
 
 struct Pc final : cdi::Platform {
@@ -157,6 +165,11 @@ int main(int argc, char** argv) {
                 system.field(sink);
                 if (picture && --fields == 0) {
                     fprintf(stderr, "[%d runs of lines, %u system calls]\n", sink.runs, system.calls());
+#ifdef M68K_JIT
+                    const auto& t = m68k::jit::g_stats;
+                    fprintf(stderr, "[%u instructions, %u of them interpreted, %llu for %u blocks of %u words, %u returns]\n",
+                            system.instructions(), t.steps, (unsigned long long)s_mips.count, t.blocks, t.words, t.exits);
+#endif
                     return !sink.save(picture, 240);
                 }
                 break;

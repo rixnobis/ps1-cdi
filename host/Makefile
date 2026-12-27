@@ -1,12 +1,15 @@
 # The loader on a PC, and its checks. VECTORS is a checkout of
 # https://github.com/SingleStepTests/m68000 (MIT).
 OUT = out
-CXXFLAGS = -std=c++20 -Wall -O2 -fno-exceptions -fno-rtti -DM68K_HOST -I..
+CXXFLAGS = -std=c++20 -Wall -O2 -fno-exceptions -fno-rtti -DM68K_HOST -I.. -I../nugget
 CORE = ../m68k/m68k.cpp
+JIT = ../m68k/jit.cpp
 OS = $(wildcard ../os/*.cpp)
-HEADERS = $(wildcard ../m68k/*.hh ../os/*.hh)
+HEADERS = $(wildcard *.hh ../m68k/*.hh ../os/*.hh)
+# Translated code has 32-bit addresses in it. Works without a 32-bit libstdc++.
+CC32 = gcc -m32 -no-pie -nostdinc++ -fno-threadsafe-statics -x c++
 
-all: $(OUT)/vectors $(OUT)/run
+all: $(OUT)/vectors $(OUT)/run $(OUT)/jit $(OUT)/runjit
 
 $(OUT)/vectors: vectors.cpp $(CORE) $(HEADERS)
 	@mkdir -p $(OUT)
@@ -14,8 +17,16 @@ $(OUT)/vectors: vectors.cpp $(CORE) $(HEADERS)
 $(OUT)/run: run.cpp $(CORE) $(OS) $(HEADERS)
 	@mkdir -p $(OUT)
 	$(CXX) $(CXXFLAGS) -o $@ run.cpp $(CORE) $(OS)
+$(OUT)/jit: jit.cpp $(CORE) $(JIT) $(HEADERS)
+	@mkdir -p $(OUT)
+	$(CC32) $(CXXFLAGS) -o $@ jit.cpp $(CORE) $(JIT)
+$(OUT)/runjit: run.cpp $(CORE) $(JIT) $(OS) $(HEADERS)
+	@mkdir -p $(OUT)
+	$(CC32) $(CXXFLAGS) -DM68K_JIT -o $@ run.cpp $(CORE) $(JIT) $(OS)
 
 check: all
 	$(OUT)/vectors $(VECTORS)/v1/*.json.bin
+	$(OUT)/jit vectors $(VECTORS)/v1/*.json.bin
+	$(OUT)/jit fuzz 1 20000
 
 .PHONY: all check
