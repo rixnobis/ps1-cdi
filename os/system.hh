@@ -114,6 +114,9 @@ class System {
     const m68k::State& cpu() const { return m_cpu; }
     uint32_t calls() const { return m_calls; }
     uint32_t instructions() const { return m_instructions; }
+    // How often a play had to wait for a buffer, and for how many hundredths of a second in all.
+    uint32_t holds() const { return m_holds; }
+    uint32_t heldTime() const { return m_heldTime; }
 
   private:
     typedef uint16_t Error;
@@ -146,6 +149,7 @@ class System {
     struct Play {
         Path* path;  // null when there is none
         uint32_t control, sector, first, began;
+        uint32_t held;  // since when the next sector waits for a buffer, or 0
         bool paused;
         uint16_t owner;
     };
@@ -391,6 +395,9 @@ class System {
     // play.cpp
     Error startPlay(Path& path);
     bool play();
+    bool hold(const uint8_t*);
+    bool heard(uint32_t channel, uint32_t submode) const;
+    uint32_t bufferFor(uint32_t channel, uint32_t submode) const;
     void playSector(const uint8_t* s);
     bool store(const uint8_t* s, uint32_t channel, uint32_t submode);
     void endPlay(Error, uint32_t submode = 0, const char* why = nullptr);
@@ -489,6 +496,7 @@ class System {
     Mount m_mount = Mount::None;
     bool m_streaming = false, m_slow = false;
     Play m_play = {};
+    uint32_t m_holds = 0, m_heldTime = 0;
     uint32_t m_progress = 0;  // how far it is
     uint32_t m_work = 0;      // the same for a function of the C library, which may need several calls
     uint32_t m_library = 0, m_arguments = 0;  // of that function: the data of the module, and the third argument

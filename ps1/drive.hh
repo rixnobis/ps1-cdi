@@ -63,6 +63,7 @@ class Drive final : public psyqo::CDRomDevice::Action<DriveState> {
 
   private:
     static constexpr unsigned c_sectors = 16, c_words = 2340 / 4;
+    static constexpr unsigned c_few = 4;
     // In fields: ten seconds.
     static constexpr unsigned c_patience = 600;
 

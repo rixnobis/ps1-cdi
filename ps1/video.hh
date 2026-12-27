@@ -41,11 +41,26 @@ namespace video {
 
 constexpr int c_width = 384, c_height = 240;
 
+// What the time of a picture goes to, measured with STATS only.
+enum class Part : uint8_t {
+    Tables,  // reading the line tables, and looking for changes in them
+    Moved,   // lines that are new, or in another place
+    Look,    // for what the program wrote to
+    Tiles,   // and copying that
+    Unpack,  // run-length and DYUV
+    Colors,  // the ones for the GPU, from the program's
+    Wait,    // for the GPU
+    Draw,    // mattes, rectangles
+    End,
+    Count,
+};
 struct Stats {
     uint32_t rows, words, runs, pieces;
-    uint32_t copying;
-    uint32_t waiting;    // scanlines, mostly for the GPU to be done with the frame before
-    uint32_t unpacking;  // scanlines, only with STATS
+    uint32_t waiting;  // scanlines, mostly for the GPU to be done with the frame before
+#ifdef STATS
+    uint32_t parts[unsigned(Part::Count)];  // scanlines
+    uint32_t colors;                        // so many color tables sent
+#endif
 };
 
 class Renderer final : public cdi::Display::Sink {

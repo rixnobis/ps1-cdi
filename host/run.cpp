@@ -285,6 +285,14 @@ struct Picture final : cdi::Display::Sink {
 
 }  // namespace
 
+static void report(const cdi::System& system) {
+#ifdef M68K_JIT
+    const auto& t = m68k::jit::g_stats;
+    fprintf(stderr, "[%u instructions, %u of them interpreted, %llu for %u blocks of %u words, room made %u times, %u returns]\n",
+            system.instructions(), t.steps, (unsigned long long)s_mips.count, t.blocks, t.words, t.full, t.exits);
+#endif
+}
+
 int main(int argc, char** argv) {
     int arg = 1;
     bool verbose = false;
@@ -341,16 +349,13 @@ int main(int argc, char** argv) {
                 memset(cdi::Guest::written, 0, sizeof(cdi::Guest::written));  // as on the console
                 if (picture && --fields == 0) {
                     fprintf(stderr, "[%d runs of lines, %u system calls]\n", sink.runs, system.calls());
-#ifdef M68K_JIT
-                    const auto& t = m68k::jit::g_stats;
-                    fprintf(stderr, "[%u instructions, %u of them interpreted, %llu for %u blocks of %u words, %u returns]\n",
-                            system.instructions(), t.steps, (unsigned long long)s_mips.count, t.blocks, t.words, t.exits);
-#endif
+                    report(system);
                     return !sink.save(picture, 240);
                 }
                 break;
             case cdi::System::Status::Exited:
                 fflush(stdout);
+                report(system);
                 fprintf(stderr, "[exit status %u after %u system calls]\n", system.exitCode(), system.calls());
                 return system.exitCode();
             case cdi::System::Status::Stopped:

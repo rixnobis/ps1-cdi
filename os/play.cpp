@@ -97,10 +97,51 @@ bool System::play() {
         }
         return false;
     }
+    if (hold(s)) return false;
     playSector(s);
     pass();
     m_play.sector++;
     return true;
+}
+
+// The control block of the buffer that is next for this kind and channel, or 0. It may be a wrong address.
+uint32_t System::bufferFor(uint32_t channel, uint32_t submode) const {
+    const uint32_t kinds = submode & c_audio ? PCB_Audio : submode & c_video ? PCB_Video : submode & c_computer ? PCB_Data : 0;
+    if (!kinds) return 0;
+    if (submode & c_audio) channel &= 15;
+    const uint32_t list = Guest::get32(m_play.control + kinds);
+    if (!list) return 0;
+    if ((list & 1) || !range(list, channel * 4 + 4)) return 1;
+    return Guest::get32(list + channel * 4);
+}
+
+// A disc in a player doesn't wait, so a buffer that is still full when its turn comes ends the play at once
+// there. Here a program can be slower than on a player, and the disc can wait for it: that is a moment
+// without new pictures or sound, and not the end of them. After half a second it is an overrun here too.
+bool System::hold(const uint8_t* s) {
+    constexpr int32_t c_patience = 50;
+    const uint32_t channel = s[c_subheader + 1] & 31, submode = s[c_subheader + 2];
+    bool full = false;
+    if (s[c_subheader] == m_play.path->number && Guest::get32(m_play.control + PCB_Chan) >> channel & 1 && !heard(channel, submode)) {
+        const uint32_t b = bufferFor(channel, submode);
+        full = b && !(b & 1) && range(b, PCL_Size) && Guest::get8(b + PCL_Ctrl) & 1;
+    }
+    const uint32_t now = m_platform.ticks();
+    if (full && !m_play.held) {
+        m_play.held = now | 1;
+        m_holds++;
+    }
+    if (!m_play.held) return false;
+    const int32_t took = now - m_play.held;  // -1 at first, maybe
+    if (full && took < c_patience) return true;
+    if (took > 0) m_heldTime += took;
+    m_play.held = 0;
+    return false;
+}
+
+// Whether the sound of a sector goes to the ear and not to a buffer.
+bool System::heard(uint32_t channel, uint32_t submode) const {
+    return submode & c_audio && !mapHeard() && Guest::get16(m_play.control + PCB_AChan) >> (channel & 15) & 1;
 }
 
 // One sector, with its header.
@@ -140,19 +181,11 @@ void System::playSector(const uint8_t* s) {
 bool System::store(const uint8_t* s, uint32_t channel, uint32_t submode) {
     const uint32_t at = m_play.control;
     const bool audio = submode & c_audio;
-    if (audio) {
-        channel &= 15;
-        if (!mapHeard() && Guest::get16(at + PCB_AChan) >> channel & 1) {
-            m_platform.sound(s + c_data, s[c_subheader + 3]);
-            return true;
-        }
+    if (heard(channel, submode)) {
+        m_platform.sound(s + c_data, s[c_subheader + 3]);
+        return true;
     }
-    const uint32_t kinds = audio ? PCB_Audio : submode & c_video ? PCB_Video : submode & c_computer ? PCB_Data : 0;
-    if (!kinds) return true;
-    const uint32_t list = Guest::get32(at + kinds);
-    if (!list) return true;
-    if ((list & 1) || !range(list, channel * 4 + 4)) return endPlay(error::IllegalParameter), false;
-    const uint32_t b = Guest::get32(list + channel * 4);
+    const uint32_t b = bufferFor(channel, submode);
     if (!b) return true;
     if ((b & 1) || !range(b, PCL_Size)) return endPlay(error::IllegalParameter), false;
     // An overrun ends it, as the book says, but that has no name for the error.
@@ -174,7 +207,8 @@ bool System::store(const uint8_t* s, uint32_t channel, uint32_t submode) {
     Guest::put32(b + PCL_Cnt, count);
     if (count >= Guest::get32(b + PCL_BufSz) * size) {
         Guest::put8(b + PCL_Ctrl, Guest::get8(b + PCL_Ctrl) | 1);
-        Guest::put32(list + channel * 4, Guest::get32(b + PCL_Nxt));
+        const uint32_t list = Guest::get32(at + (audio ? PCB_Audio : submode & c_video ? PCB_Video : PCB_Data));
+        Guest::put32(list + (audio ? channel & 15 : channel) * 4, Guest::get32(b + PCL_Nxt));
         send(Guest::get16(b + PCL_Sig), m_play.owner);
     }
     return true;

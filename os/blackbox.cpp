@@ -104,6 +104,7 @@ void System::blackBox(const char* why) {
     line.text(", cursor ").text(m_cursor.on ? "on" : "off");
     if (m_play.path) line.text(", a play at sector ").hex(m_play.sector).text(" since ").hex(m_play.first).text(m_play.paused ? ", paused" : "");
     if (m_output.map) line.text(", a sound map");
+    if (m_holds) line.text(", ").dec(m_holds).text(" waits for a buffer, ").dec(m_heldTime).text("0 ms");
     say(line.c_str());
 
     for (unsigned i = 0; i < c_records; i++) {

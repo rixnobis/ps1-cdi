@@ -240,7 +240,7 @@ bool mayTranslate() {
 #endif
 #ifdef STATS
 uint32_t s_busy;  // scanlines spent in the program and its system calls
-uint32_t s_drawing, s_waiting, s_copying, s_unpacking, s_took, s_most, s_fields, s_instructions, s_rows, s_words, s_pieces, s_runs;
+uint32_t s_drawing, s_waiting, s_colors, s_parts[unsigned(video::Part::Count)], s_took, s_most, s_fields, s_instructions, s_rows, s_words, s_pieces, s_runs;
 
 // Every two seconds, what the time went to. All times are scanlines.
 void speed() {
@@ -267,10 +267,23 @@ void speed() {
     }
     for (auto& k : t.kinds) k = 0;
 #endif
-    ramsyscall_printf("\n  picture %u lines, %u of them waiting, %u copying, %u unpacking, %u rows, %u words in %u pieces, %u runs\n", s_drawing, s_waiting, s_copying, s_unpacking, s_rows, s_words, s_pieces, s_runs);
+    ramsyscall_printf("\n  picture %u lines, %u of them waiting, %u rows, %u words in %u pieces, %u runs, %u color tables\n", s_drawing, s_waiting, s_rows, s_words, s_pieces, s_runs, s_colors);
+    static const char* const c_parts[] = {"tables", "moved", "look", "tiles", "unpack", "colors", "wait", "draw", "end"};
+    ramsyscall_printf("  of the picture:");
+    for (unsigned i = 0; i < unsigned(video::Part::Count); i++) {
+        ramsyscall_printf(" %s %u", c_parts[i], s_parts[i]);
+        s_parts[i] = 0;
+    }
+    ramsyscall_printf("\n");
     auto& a = s_sound.stats;
     ramsyscall_printf("  sound %u lines so far, %u sectors, %u gaps, %u dropped\n", a.lines, a.sectors, a.gaps, a.dropped);
-    s_frames = s_fields = s_busy = s_drawing = s_waiting = s_copying = s_unpacking = s_most = s_instructions = s_rows = s_words = s_pieces = s_runs = 0;
+    ramsyscall_printf("  disc: %u waits for a buffer so far, %u0 ms", s_system.holds(), s_system.heldTime());
+#if defined(DISC) && !defined(TRACK)
+    ramsyscall_printf(", drive: %u sectors, %u seeks, %u pauses, %u strays, %u errors", s_drive.stats.sectors, s_drive.stats.seeks,
+                      s_drive.stats.pauses, s_drive.stats.strays, s_drive.stats.errors);
+#endif
+    ramsyscall_printf("\n");
+    s_frames = s_fields = s_busy = s_drawing = s_waiting = s_colors = s_most = s_instructions = s_rows = s_words = s_pieces = s_runs = 0;
     s_start = now;
     s_calls = calls;
 }
@@ -409,9 +422,9 @@ void MainScene::frame() {
 #ifdef STATS
         s_drawing += drew;
         s_waiting += s_renderer.stats.waiting;
-        s_copying += s_renderer.stats.copying;
+        s_colors += s_renderer.stats.colors;
+        for (unsigned i = 0; i < unsigned(video::Part::Count); i++) s_parts[i] += s_renderer.stats.parts[i];
         if (s_took + drew > s_most) s_most = s_took + drew;
-        s_unpacking += s_renderer.stats.unpacking;
         s_rows += s_renderer.stats.rows;
         s_words += s_renderer.stats.words;
         s_pieces += s_renderer.stats.pieces;

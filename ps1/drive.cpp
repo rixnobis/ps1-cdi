@@ -155,10 +155,10 @@ void Drive::done(bool success) {
 const uint8_t* Drive::sector() {
     m_asked = m_in == m_out || m_restart;
     if (m_restart) return nullptr;
-    if (m_in != m_out) return reinterpret_cast<const uint8_t*>(m_ring[m_out % c_sectors]);
-    // The ring was full. Start again only now that it is empty, as every start
+    // The ring was full. Start again only now that it is nearly empty, as every start
     // takes the drive some time.
-    if (!m_busy && !m_failed) start();
+    if (m_in - m_out <= c_few && !m_busy && !m_failed) start();
+    if (m_in != m_out) return reinterpret_cast<const uint8_t*>(m_ring[m_out % c_sectors]);
     return nullptr;
 }
 

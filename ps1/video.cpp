@@ -35,6 +35,36 @@ SOFTWARE.
 
 namespace video {
 
+namespace {
+
+// From here to the end of the block, or to the next one within it, the time goes to this part.
+#ifdef STATS
+uint32_t* s_parts;
+uint16_t s_since;
+Part s_part = Part::Count;
+Part change(Part to) {
+    const uint16_t now = COUNTERS[1].value;
+    const Part before = s_part;
+    if (before != Part::Count) s_parts[unsigned(before)] += uint16_t(now - s_since);
+    s_since = now;
+    s_part = to;
+    return before;
+}
+struct Timed {
+    Timed(Part part) : m_before(change(part)) {}
+    ~Timed() { change(m_before); }
+    void now(Part part) { change(part); }
+    const Part m_before;
+};
+#else
+struct Timed {
+    Timed(Part) {}
+    void now(Part) {}
+};
+#endif
+
+}  // namespace
+
 typedef m68k::GuestBus Guest;
 using cdi::Display;
 
@@ -110,6 +140,10 @@ void Renderer::begin() {
     m_clut[0] = m_clut[1] = 0;
     m_clutVersion[0] = m_clutVersion[1] = 0xffffffff;
     m_started = m_hasCursor = false;
+#ifdef STATS
+    s_parts = stats.parts;
+    change(Part::Tables);
+#endif
 }
 
 void Renderer::startLists() {
@@ -161,6 +195,9 @@ bool Renderer::pixelsChanged(const Display& d) const {
 }
 
 void Renderer::end() {
+#ifdef STATS
+    change(Part::End);
+#endif
     drain();
     if (!m_started && !m_resend) startLists();
     drawCursor();
@@ -200,6 +237,9 @@ void Renderer::end() {
     uint32_t* w = reinterpret_cast<uint32_t*>(&Guest::block(Guest::low & ~2047));
     uint32_t* const end = reinterpret_cast<uint32_t*>(&Guest::block(Guest::low + Guest::size - 1) + 1);
     for (; w < end; w += 4) w[0] = w[1] = w[2] = w[3] = 0;
+#ifdef STATS
+    change(Part::Count);
+#endif
 }
 
 void Renderer::drawCursor() {
@@ -334,6 +374,7 @@ void Renderer::drain() {
     close(0);
     close(1);
     if (!m_sending && m_out == m_in) return;
+    Timed timed(Part::Wait);
     const uint16_t before = COUNTERS[1].value;
     while (m_sending || m_out != m_in) start();
     m_gpu.waitReady();
@@ -433,13 +474,10 @@ PICTURE_CODE void Renderer::unpackRows(const Display& d, int plane, int first, i
             continue;
         }
         uint8_t* const to = reinterpret_cast<uint8_t*>(room(plane, slot, count, false));
-#ifdef STATS
-        const uint16_t before = COUNTERS[1].value;
-#endif
-        at = cdi::unpackRuns(at, to, c_width, count, cdi::runsLimit(at, c_width, count, limit));
-#ifdef STATS
-        stats.unpacking += (uint16_t)(COUNTERS[1].value - before);
-#endif
+        {
+            Timed timed(Part::Unpack);
+            at = cdi::unpackRuns(at, to, c_width, count, cdi::runsLimit(at, c_width, count, limit));
+        }
         if (!at) {
             blank(to);
             continue;
@@ -551,9 +589,7 @@ void Renderer::decodeRows(const Display& d, int plane, int first, int last) {
             begun = true;
             beginDyuv();
         }
-#ifdef STATS
-        const uint16_t before = COUNTERS[1].value;
-#endif
+        Timed timed(Part::Unpack);
         uint16_t* const left = reinterpret_cast<uint16_t*>(room(plane, slot, 1, true));
         constexpr unsigned c_half = c_width / 2, c_apart = c_half * (c_directRows - 1);
         uint16_t* const right = left + c_half + c_apart;
@@ -570,9 +606,6 @@ void Renderer::decodeRows(const Display& d, int plane, int first, int last) {
                 if (x % hold) at(x) = at(x - 1);
             }
         }
-#ifdef STATS
-        stats.unpacking += (uint16_t)(COUNTERS[1].value - before);
-#endif
     }
     if (begun) endDyuv();
 }
@@ -735,6 +768,7 @@ void Renderer::copyRows(const Display& d, int plane, int first, int last) {
         copyCoarseRows(d, plane, first, last);
         return;
     }
+    Timed timed(Part::Moved);
     if (!m_used[plane]) findBase(plane, d.start[plane][first]);
     // First what has come into sight.
     uint32_t fresh[c_rows / 32] = {};
@@ -813,6 +847,7 @@ void Renderer::copyRows(const Display& d, int plane, int first, int last) {
     }
     // Then what the program wrote to, in columns of 32 pixels, so that what is changed in
     // neighboring rows goes there together. One bit for each column.
+    timed.now(Part::Look);
     uint16_t changed[c_height + 1];
     unsigned any = 0;
     uint32_t above = 0;
@@ -843,6 +878,7 @@ void Renderer::copyRows(const Display& d, int plane, int first, int last) {
         any |= bits;
     }
     changed[last + 1] = 0;
+    timed.now(Part::Tiles);
     for (int bit = 1, x = 0; x < c_ring; bit <<= 1, x += c_tile) {
         if (!(any & bit)) continue;
         for (int y = first; y <= last;) {
@@ -900,6 +936,10 @@ uint32_t Renderer::clut(const Display& d, int plane, bool unmasked) {
         m_clut[plane] = 1;
     }
     if (m_clutVersion[plane] != version && m_clut[plane] < c_cluts) {
+        Timed timed(Part::Colors);
+#ifdef STATS
+        stats.colors++;
+#endif
         m_clutVersion[plane] = version;
         if (m_clut[plane] == 0) kept = version;
         const int first = p.coding == Display::Clut8 ? 0 : p.coding == Display::Clut7Dual ? d.upperBanks * 128 : plane * 128;
@@ -924,6 +964,7 @@ uint32_t Renderer::clut(const Display& d, int plane, bool unmasked) {
                 s_clut[i] = hole(c) ? 0 : color(c);
             }
         }
+        timed.now(Part::Wait);
         drain();
         m_gpu.waitChainIdle();
         m_gpu.uploadToVRAM(s_clut, {.pos = {{.x = int16_t(x), .y = int16_t(row(m_clut[plane]))}},
@@ -978,13 +1019,7 @@ bool Renderer::prepare(const Display& d, int plane, int first, int last) {
         if (p.coding == Display::Dyuv) {
             decodeRows(d, plane, first, last);
         } else {
-#ifdef STATS
-            const uint16_t before = COUNTERS[1].value;
-#endif
             copyRows(d, plane, first, last);
-#ifdef STATS
-            stats.copying += (uint16_t)(COUNTERS[1].value - before);
-#endif
         }
     }
     return drawn;
@@ -1182,6 +1217,7 @@ PICTURE_CODE void Renderer::drawMasked(const Display& d, const Layer* layers, in
 
 PICTURE_CODE void Renderer::lines(const Display& d, int first, int last) {
     stats.runs++;
+    Timed timed(Part::Draw);
     const uint32_t level = (d.backdrop & 8) ? 255 : 128;
     // A fill is much quicker than a rectangle, but takes places in video memory.
     const uint32_t color = 0x02000000 | ((d.backdrop & 4) ? level : 0) | ((d.backdrop & 2) ? level << 8 : 0) |

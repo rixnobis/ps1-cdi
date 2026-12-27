@@ -376,13 +376,19 @@ uint32_t liveAt(uint32_t pc) {
 
 // ---- memory for code, and how to find it
 
-// What the rest of the loader leaves.
-#if !defined(DISC) || defined(TRACK)
+// What the rest of the loader leaves. ARENA is for tests, with less.
+#ifdef ARENA
+constexpr uint32_t c_arenaWords = ARENA;
+#elif !defined(DISC) || defined(TRACK)
 constexpr uint32_t c_arenaWords = 56 * 1024;  // the program is in it too
+#elif defined(STATS)
+constexpr uint32_t c_arenaWords = 58 * 1024;
 #else
 constexpr uint32_t c_arenaWords = 60 * 1024;
 #endif
-constexpr uint32_t c_blockWords = 4096;  // more than any block takes
+constexpr uint32_t c_insnWords = 64;     // more than an instruction takes, with its part of what is around it
+constexpr uint32_t c_leastWords = 1024;  // a block is only begun with that much room
+constexpr uint32_t c_room = 8192;        // so much is given up at once, or a bit more
 constexpr unsigned c_table = 1024;       // one block for each address modulo this
 struct Entry {
     uint32_t pc;
@@ -392,10 +398,13 @@ alignas(16) uint32_t s_arena[c_arenaWords];
 Entry s_table[c_table];
 uint8_t s_seen[c_table];
 uint32_t* s_free;
+uint32_t* s_end;    // and where the next block that is still there begins
 uint32_t* s_first;  // the first word after the common code
-bool s_waiting;     // the memory is full, since s_since interpreted instructions
-uint32_t s_since;
-uint32_t s_ran;     // instructions since the last reset
+uint32_t s_ran;     // instructions since a piece was cut off the last time
+uint32_t s_pictures;  // and pictures
+uint32_t s_saved, s_saving;  // so many pieces may be given up without a look, and the time to the next one
+uint32_t s_links;   // the last jump from one block to another, see chain()
+uint32_t s_made;    // so often was a piece given up
 uint32_t s_enter, s_exit, s_fault, s_dispatch;
 #ifdef M68K_HOST
 uint8_t s_kinds[c_arenaWords];
@@ -416,19 +425,17 @@ uint32_t* s_lists[c_lists];
 uint32_t*& list(uint32_t pc) { return s_lists[(pc >> 1 ^ pc >> 9) % c_lists]; }
 const uint32_t* listed(uint32_t pc);
 
-// Blocks of code that may be replaced have four more words before those, and are in a list for the
+// Blocks of code that may be replaced have three more words before those, and are in a list for the
 // 4 KB they start in.
-constexpr unsigned c_loose = 4;
+constexpr unsigned c_loose = 3;
 struct Loose {
     uint32_t sum;           // of the code
     uint16_t bytes, after;  // how much code, and the next one in the list, or 0
     uint32_t body;          // the translation without the look at the marks, or 0
-    uint32_t words;         // how large it is
 };
 static_assert(sizeof(Loose) == c_loose * 4);
 constexpr unsigned c_pageShift = 12, c_pages = 0x200000 >> c_pageShift;
 uint16_t s_pages[c_pages];
-uint32_t s_dead;  // words of blocks that were dropped
 Loose& loose(uint32_t* block) { return *reinterpret_cast<Loose*>(block - c_loose); }
 bool isConstant(uint32_t pc) { return !g_constant || g_constant(pc); }
 
@@ -488,7 +495,6 @@ void drop(uint32_t* block) {
     Entry& e = entry(pc);
     if (e.pc == pc) e = {0xffffffff, 0};
     s_seen[(pc >> 1) % c_table] = 0;
-    s_dead += loose(block).words;
     g_stats.dropped++;
     if (block[0] & 1) return;
     // At least five words are there, see translate().
@@ -506,6 +512,148 @@ bool fits(uint32_t* block) {
     g_stats.checked++;
     const Loose& l = loose(block);
     return sumOf(block[0] & ~1, l.bytes) == l.sum;
+}
+
+void link(uint32_t* site, uint32_t code) {
+    site[0] = j(code);
+    site[2] = lui(Reg::R0, s_links);
+    s_links = site - s_arena;
+}
+
+// Blocks are made one behind the other, up to s_end. When that is full, some of the oldest ones have to go,
+// but only if the program doesn't need them anymore: one that takes more room than there is would only ever
+// be translated otherwise. So a piece of the memory is cut off first, and every block in it that the program
+// comes back to is counted. This is the cutting, or with `take`, the piece is given up.
+struct Piece {
+    uint32_t from, to;     // where its blocks begin
+    uint32_t end;          // and the first one that isn't in it
+    unsigned blocks, used;
+    unsigned refused;      // so many in a row are in use
+    bool open;             // it is being watched
+} s_piece;
+
+void cut(bool take) {
+    Piece& p = s_piece;
+    p.blocks = p.used = 0;
+    p.end = c_arenaWords;
+    for (auto*& first : s_lists) {
+        uint32_t* before = nullptr;
+        for (uint32_t* b = first; b;) {
+            const uint32_t at = b - s_arena;
+            uint32_t* const next = b[1] ? s_arena + b[1] : nullptr;
+            const bool in = at >= p.from && at < p.to;
+            if (in) {
+                const uint32_t pc = b[0] & ~1;
+                Entry& e = entry(pc);
+                if (e.pc == pc) e = {0xffffffff, 0};
+                if (take) s_seen[(pc >> 1) % c_table] = 0;
+                p.blocks++;
+            } else if (at >= p.to && at - c_loose < p.end) {
+                p.end = at - c_loose;
+            }
+            if (!in || !take) {
+                before = b;
+            } else if (before) {
+                before[1] = b[1];
+            } else {
+                first = next;
+            }
+            b = next;
+        }
+    }
+    if (take) {
+        for (auto& first : s_pages) {
+            for (uint16_t* at = &first; *at;) {
+                uint16_t& after = loose(s_arena + *at).after;
+                if (*at >= p.from && *at < p.to) {
+                    *at = after;
+                } else {
+                    at = &after;
+                }
+            }
+        }
+    }
+    // Who jumps there has to come back again, and what is taken away jumps no more.
+    uint32_t kept = 0;
+    for (uint32_t n = s_links; n;) {
+        uint32_t* const site = s_arena + n;
+        const uint32_t next = site[2] & 0xffff;
+        const uint32_t target = (((site[0] << 2) - addressOf(s_arena)) & 0x0fffffff) / 4;
+        if (!take || n < p.from || n >= p.end) {
+            if (target >= p.from && target < p.end) {
+                site[0] = j(addressOf(site + 2));
+            } else {
+                site[2] = lui(Reg::R0, kept);
+                kept = n;
+            }
+        }
+        n = next;
+    }
+    s_links = kept;
+    s_pictures = s_ran = 0;
+    flush();
+}
+
+// Called for every picture, and after many instructions.
+void save(uint32_t instructions) {
+    s_saving += instructions;
+    if (s_saving < 150 * 32000) return;
+    s_saving = 0;
+    if (s_saved < 4) s_saved++;
+}
+
+// At the end it goes on at the start. No piece is much smaller than the others.
+void begin(uint32_t from) {
+    if (from + c_room / 2 > c_arenaWords) from = s_first - s_arena;
+    s_piece.from = from;
+    s_piece.to = from + c_room * 3 / 2 > c_arenaWords ? c_arenaWords : from + c_room;
+}
+
+void watch(uint32_t from) {
+    begin(from);
+    s_piece.open = true;
+    cut(false);
+}
+
+// Called when there is no room for another block, and that is not in a hurry: the program goes on with the
+// interpreter where it has no translation. Returns whether there is a piece that can go.
+bool findPiece() {
+    Piece& p = s_piece;
+    const auto passed = [](unsigned pictures) { return s_pictures >= pictures || s_ran >= pictures * 32000; };
+    // When nobody asked for a while, this is probably something new, and then the oldest go at once.
+    if (s_saved) {
+        s_saved--;
+        begin(s_free - s_arena);
+        return true;
+    }
+    if (!p.open) {
+        // All of it is in use, so look again only after a while.
+        if (p.refused && !passed(120)) return false;
+        p.refused = 0;
+        watch(s_free - s_arena);
+        return false;
+    }
+    // Figures that move have several pictures of code, and take turns with them.
+    if (!passed(16)) return false;
+    if (p.used * 2 < p.blocks || !p.blocks) return true;
+    p.refused++;
+    if (p.refused * c_room >= c_arenaWords) {
+        p.open = false;
+        s_pictures = s_ran = 0;
+    } else {
+        watch(p.end);
+    }
+    return false;
+}
+
+void takePiece() {
+    cut(true);
+    s_free = s_arena + s_piece.from;
+    s_end = s_arena + s_piece.end;
+    s_piece.open = false;
+    s_piece.refused = 0;
+    s_made++;
+    g_stats.full++;
 }
 
 // ---- the translator
@@ -912,7 +1060,11 @@ void Translator::chain(uint32_t pc, int32_t count, bool budget) {
     raw(count ? addiu(rLeft, rLeft, -count) : nop());
     m_loading = r0;
     label();
-    if (!known) leave(pc, addressOf(site), 0);
+    // The way back to run(), for as long as there is no block for pc, and again when it is taken away. The
+    // first word does nothing: the jumps that go to a block are in a list, and it has the next one.
+    raw(lui(r0, known ? s_links : 0));
+    if (known) s_links = site - s_arena;
+    leave(pc, addressOf(site), 0);
     if (empty) {
         aim(empty, p);
         leave(pc, 0, 0);
@@ -2163,7 +2315,8 @@ uint32_t Translator::translate(uint32_t start, uint32_t* block) {
     const auto liveAfter = [&](uint32_t pc) { return block || !isConstant(pc) ? uint32_t(All) : liveAt(pc); };
     static Insn list[c_most];
     static uint8_t live[c_most], exits[c_most];
-    unsigned most = c_most;
+    unsigned most = (s_end - s_free) / c_insnWords;
+    if (most > c_most) most = c_most;
 #ifdef M68K_HOST
     if (g_maxInstructions < most) most = g_maxInstructions;
 #endif
@@ -2195,7 +2348,9 @@ uint32_t Translator::translate(uint32_t start, uint32_t* block) {
         }
     }
     m_start = start;
+    const uint32_t links = s_links;
     while (n) {
+        s_links = links;
         const Insn& end = list[n - 1];
         const bool jumps = end.kind == Kind::Call || end.kind == Kind::Dynamic;
         pc = end.kind == Kind::Goto ? end.target : end.next;
@@ -2311,6 +2466,8 @@ uint32_t find(uint32_t pc) {
     if (e.pc == pc) return e.code;
     if (const uint32_t* const b = listed(pc)) {
         e = {pc, b[0] & 1 ? 0 : addressOf(b + 2)};
+        const uint32_t at = b - s_arena;
+        if (s_piece.open && at >= s_piece.from && at < s_piece.to) s_piece.used++;
         return e.code;
     }
 #ifdef M68K_HOST
@@ -2324,21 +2481,13 @@ uint32_t find(uint32_t pc) {
         seen++;
         return 0;
     }
-    if (s_free + c_blockWords > s_arena + c_arenaWords) {
-        // No room. Starting over costs as much time as interpreting this many instructions, so
-        // that comes first: a program that needs more than there is room for would only ever be
-        // translated otherwise.
-        constexpr uint32_t c_patience = 250000;
-        if (!s_waiting) {
-            s_waiting = true;
-            s_since = g_stats.steps;
-        }
-        // Not when the last time is long ago, or when much of the room is for code that is gone.
-        if (s_ran < c_patience * 12 && s_dead < c_arenaWords / 4 && g_stats.steps - s_since < c_patience) return 0;
-        reset(*s_state);
-        g_stats.full++;
+    const bool full = s_free + c_leastWords > s_end;
+    if (full && !findPiece()) {
+        s_saving = 0;
+        return 0;
     }
     if (g_mayTranslate && !g_mayTranslate()) return 0;
+    if (full) takePiece();
     const bool constant = isConstant(pc);
     if (!constant) s_free += c_loose;
     uint32_t* const block = s_free;
@@ -2349,7 +2498,6 @@ uint32_t find(uint32_t pc) {
         Loose& l = loose(block);
         uint16_t& first = s_pages[pc >> c_pageShift & (c_pages - 1)];
         l.sum = sumOf(pc, l.bytes);
-        l.words = s_free - block + c_loose;
         l.after = first;
         first = block - s_arena;
     }
@@ -2364,6 +2512,13 @@ uint32_t find(uint32_t pc) {
     if (s_ever[h >> 5] >> (h & 31) & 1) g_stats.repeated++;
     s_ever[h >> 5] |= 1u << (h & 31);
 #endif
+    // Soon there will be no more room, so begin to look for some now.
+    if (!s_saved && !s_piece.open && s_free + c_room / 2 > s_end) {
+        const uint32_t code = e.code;
+        s_piece.refused = 0;
+        watch(s_free - s_arena);
+        return code;
+    }
     if (e.code) flush();
     return e.code;
 }
@@ -2397,14 +2552,18 @@ void reset(State& s) {
     for (auto& e : s_seen) e = 0;
     for (auto& l : s_lists) l = nullptr;
     for (auto& p : s_pages) p = 0;
-    s_dead = s_ran = 0;
-    s_waiting = false;
+    s_ran = s_links = 0;
+    s_pictures = 0;
+    s_end = s_arena + c_arenaWords;
+    s_piece = {};
     s_translator.common();
     g_stats.resets++;
     flush();
 }
 
 void sweep() {
+    s_pictures++;
+    save(32000);
     // The marks of 4 KB are 64 bytes.
     constexpr unsigned c_words = (1 << c_pageShift) / GuestBus::c_blockSize / 4;
     typedef uint32_t __attribute__((may_alias)) Four;
@@ -2454,7 +2613,7 @@ Stop run(State& s, int32_t count) {
                 return s.stop;
             }
         }
-        const uint32_t resets = g_stats.resets;
+        const uint32_t resets = g_stats.resets, made = s_made;
         const uint32_t code = again ? again : okCode(pc) ? find(pc) : 0;
         again = 0;
         if (!code) {
@@ -2470,8 +2629,8 @@ Stop run(State& s, int32_t count) {
             site = 0;
             continue;
         }
-        if (site && resets == g_stats.resets) {
-            *(uint32_t*)(uintptr_t)site = j(code);
+        if (site && resets == g_stats.resets && made == s_made) {
+            link(reinterpret_cast<uint32_t*>(uintptr_t(site)), code);
             g_stats.links++;
             flush();
         }
@@ -2501,6 +2660,7 @@ Stop run(State& s, int32_t count) {
     }
     s.unused = s.left;
     s_ran += count - s.left;
+    save(count - s.left);
     return Stop::Budget;
 }
 

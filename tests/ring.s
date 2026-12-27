@@ -1,7 +1,8 @@
 | Takes a stream off the disc the way an animation does: 60 pictures of five sectors each go into three buffers
 | that take turns, and the program empties one of them in every fourth field, by its count of the display's
 | signals. All the rest of the time it looks at the controller. If it gets too slow for the disc, or the count
-| too low, a buffer is still full when its turn comes, and the play ends. ring.py makes the disc.
+| too low, a buffer is still full when its turn comes, and the play ends. ring.py makes the disc. With STALL
+| (stall.mod) it is too slow on purpose: the loader has to hold the disc back then.
 
         .equ    I_Open, 0x84
         .equ    I_WritLn, 0x8c
@@ -119,6 +120,7 @@ start:  lea     (handler,%pc),%a0
 
         lea     (ring,%a6),%a3          | the next picture
         moveq   #0,%d7                  | and its number
+        moveq   #0,%d5                  | and its last digit
 2:      move.w  (vid,%a6),%d0           | wait for the second one, there may be delays
         moveq   #SS_PT,%d1
         moveq   #0,%d2
@@ -134,6 +136,15 @@ start:  lea     (handler,%pc),%a0
         moveq   #SS_PT,%d1
         moveq   #0,%d2
         os      I_GetStt
+        .ifdef  STALL                   | is busy with something else for 24 fields, every tenth picture
+        cmp.w   #9,%d5
+        bne     5f
+        move.w  (fields,%a6),%d0
+        sub.w   %d6,%d0
+        cmp.w   #4 + 24,%d0
+        blt     3b
+5:
+        .endif
         move.w  (fields,%a6),%d0
         sub.w   %d6,%d0
         cmp.w   #4,%d0
@@ -149,7 +160,11 @@ start:  lea     (handler,%pc),%a0
         clr.b   (%a3)
         movea.l %a0,%a3
         addq.w  #1,%d7
-        cmp.w   #PICTURES,%d7
+        addq.w  #1,%d5
+        cmp.w   #10,%d5
+        bne     6f
+        moveq   #0,%d5
+6:      cmp.w   #PICTURES,%d7
         bne     3b
 
         moveq   #0,%d5

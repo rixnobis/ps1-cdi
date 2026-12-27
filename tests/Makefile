@@ -35,8 +35,14 @@ fox.mod: fox.rl7
 fox.rl7: fox.py
 	python3 fox.py .
 
-all: hello.mod fox.mod files.mod play.mod song.mod maps.mod ring.mod pair.mod pairdata.mod pairsame.mod pairnew.mod calls.mod traps.mod math.mod cio.mod late.mod patch.mod foxdisc.mod family.mod white.mod aurora.mod cursor.mod scenes.mod iris.mod walk.mod walkcode.mod walkload.mod
+all: hello.mod fox.mod files.mod play.mod song.mod maps.mod ring.mod stall.mod phases.mod pair.mod pairdata.mod pairsame.mod pairnew.mod calls.mod traps.mod math.mod cio.mod late.mod patch.mod foxdisc.mod family.mod white.mod aurora.mod cursor.mod scenes.mod iris.mod walk.mod walkcode.mod walkload.mod
 .PHONY: all
+
+stall.mod: ring.s ../tools/mkmodule.py
+	$(M68K)as -m68000 --defsym STALL=1 -o $@.o $<
+	$(M68K)objcopy -O binary -j .text $@.o $@.bin
+	python3 ../tools/mkmodule.py $@.bin $@
+	rm $@.o $@.bin
 
 # The figures of walk.s as code, eight pictures of each, in the module or not.
 walkcode.mod walkload.mod: walk.s ../tools/mkmodule.py
