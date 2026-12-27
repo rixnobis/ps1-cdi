@@ -54,7 +54,7 @@ void System::resetVideo() {
     // A program that never loads the display parameters gets plain pixels.
     for (auto& p : m_display.plane) p.hold = p.repeat = 1;
     m_event = false;
-    for (auto& p : m_pointers) p = {384, 280, 0, 0, 0};
+    for (auto& p : m_pointers) p = {384, 280, 0, 0, 0, 0};
 }
 
 System::Table* System::table(uint32_t id, bool lines) {
@@ -214,7 +214,12 @@ uint16_t System::displayControl() {
         case DC_SetCmp:
             d[0] = 0;
             return 0;
+        case DC_SSig:
+            m_lineSignal = d[3];
+            m_lineCount = d[4];
+            return 0;
         case DC_Relea:
+            m_lineSignal = 0;
             return 0;
     }
     stopAt("SS_DC", function);
@@ -248,6 +253,10 @@ uint16_t System::pointer(Path& path, bool set) {
         p.originY = y;
         return 0;
     }
+    if (set && (function == PT_SSig || function == PT_Relea)) {
+        p.signal = function == PT_SSig ? d[3] : 0;
+        return 0;
+    }
     stopAt("SS_PT", function);
     return 0;
 }
@@ -261,7 +270,12 @@ void System::field(Display::Sink& sink) {
     for (unsigned i = 0; i < c_pointers; i++) {
         Pointer& p = m_pointers[i];
         int dx = 0, dy = 0;
+        const uint32_t before = p.buttons;
         p.buttons = m_platform.pointer(i, dx, dy);
+        if (p.signal && (dx || dy || p.buttons != before)) {
+            send(p.signal);
+            p.signal = 0;
+        }
         // Within the full screen, in high resolution.
         p.x += dx;
         p.y += dy;
@@ -270,7 +284,13 @@ void System::field(Display::Sink& sink) {
         if (p.x > 767) p.x = 767;
         if (p.y > 559) p.y = 559;
     }
-    if (shown() && m_display.run(m_lines, 384, sink)) m_event = true;
+    if (shown() && m_display.run(m_lines, 384, sink)) {
+        m_event = true;
+        if (m_lineSignal && m_lineCount-- == 0) {
+            send(m_lineSignal);
+            m_lineSignal = 0;
+        }
+    }
 }
 
 // The driver pulses "line_event" to one when the display reaches a line with
@@ -307,6 +327,11 @@ uint16_t System::event() {
                 return 0;
             }
             m_event = false;
+            if (signaled()) {
+                m_awake = false;
+                d[1] = 0;
+                return 0;
+            }
             m_wait = Wait::Event;
             return 0;
         }

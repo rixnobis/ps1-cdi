@@ -43,7 +43,9 @@ class Drive final : public psyqo::CDRomDevice::Action<DriveState> {
     // Has to be called once, before the others.
     void reset();
     // For the description of these see cdi::Platform.
-    void seek(uint32_t block);
+    void seek(uint32_t block, bool slow);
+    // Has to be called in every field.
+    void field();
     const uint8_t* sector();
     void next();
     bool failed() const { return m_failed; }
@@ -56,7 +58,7 @@ class Drive final : public psyqo::CDRomDevice::Action<DriveState> {
 
   private:
     static constexpr unsigned c_sectors = 16, c_words = 2340 / 4;
-    // It is asked once in every field, and this is ten seconds.
+    // In fields: ten seconds.
     static constexpr unsigned c_patience = 600;
 
     bool dataReady(const psyqo::CDRomDevice::Response&) override;
@@ -81,6 +83,7 @@ class Drive final : public psyqo::CDRomDevice::Action<DriveState> {
     unsigned m_looks = 0;
     uint8_t m_status;
     bool m_unlocked = false;
-    unsigned m_waits = 0;  // since the last sector
+    bool m_slow = false, m_asked = false;
+    unsigned m_waits = 0;  // fields that somebody waits for a sector
     alignas(4) uint32_t m_ring[c_sectors][c_words];
 };

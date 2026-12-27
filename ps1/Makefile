@@ -21,6 +21,7 @@ video.cpp \
 ../os/display.cpp \
 ../os/files.cpp \
 ../os/memory.cpp \
+../os/play.cpp \
 ../os/system.cpp \
 ../os/video.cpp \
 

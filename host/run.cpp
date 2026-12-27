@@ -67,22 +67,37 @@ struct Pc final : cdi::Platform {
         dx = 8;
         return m_buttons;
     }
-    // The drive: a file of whole sectors, 2352 bytes each. Every other time that
-    // it is asked it is not ready yet, as a real one.
-    void seek(uint32_t block) override { m_sector = block; }
+    // The drive: a file of whole sectors, 2352 bytes each. In a field it gets as far
+    // as a real one, 5 sectors in two of them, or half of that.
+    void seek(uint32_t block, bool slow) override {
+        m_sector = block;
+        m_quarters = 0;
+        m_slow = slow;
+    }
+    // By the clock, or by the count of fields if nobody watches.
+    void field(bool clock) {
+        const uint32_t now = ticks(), passed = now - m_asked;
+        m_asked = now;
+        m_quarters += (clock ? passed * 3 : 5) * (m_slow ? 1 : 2);
+        if (m_quarters > 64) m_quarters = 64;
+    }
     const uint8_t* sector() override {
-        m_busy = !m_busy;
-        if (m_busy || !m_disc) return nullptr;
+        if (m_quarters < 4 || !m_disc) return nullptr;
         alignas(4) static uint8_t raw[2352];  // the sync field in front is 12 bytes
         fseek(m_disc, m_sector * 2352L, SEEK_SET);
         m_failed = fread(raw, 2352, 1, m_disc) != 1;
         return m_failed ? nullptr : raw + 12;
     }
-    void next() override { m_sector++; }
+    void next() override {
+        m_sector++;
+        m_quarters -= 4;
+    }
     bool driveFailed() override { return !m_disc || m_failed; }
     FILE* m_disc = nullptr;
     uint32_t m_sector = 0;
-    bool m_busy = false, m_failed = false;
+    bool m_slow = false, m_failed = false;
+    int m_quarters = 0;
+    uint32_t m_asked = 0;
 
     time_t m_start = 0;
     uint32_t m_buttons = 0;
@@ -265,6 +280,7 @@ int main(int argc, char** argv) {
         return fprintf(stderr, "can't load %s: error %u\n", argv[arg], e), 2;
     }
     while (true) {
+        pc.field(!picture);
         switch (system.run(100000)) {
             case cdi::System::Status::Running:
                 break;

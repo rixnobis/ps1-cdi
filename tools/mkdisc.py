@@ -74,8 +74,10 @@ def sector(data, submode=DATA, number=0, channel=0, coding=0):
     return code[4:] + parity(code, 52, 43, 86, 88)
 
 
-# The last sector of a file has the bits for its end.
+# The last sector of a file has the bits for its end. A list is one of sectors that are made already.
 def sectors(data, number=0):
+    if isinstance(data, list):
+        return data
     count = max(1, (len(data) + 2047) // 2048)
     return [sector(data[i * 2048:i * 2048 + 2048], DATA | (EOR | EOF if i + 1 == count else 0), number)
             for i in range(count)]
@@ -145,9 +147,9 @@ def cdi_track(files, app, volume, messages):
             if tree[d][n] is None:
                 continue
             start[d + (n,)] = at
-            size[d + (n,)] = len(tree[d][n])
+            size[d + (n,)] = 2048 * len(tree[d][n]) if isinstance(tree[d][n], list) else len(tree[d][n])
             contents.append(tree[d][n])
-            at += max(1, (len(tree[d][n]) + 2047) // 2048)
+            at += len(sectors(tree[d][n]))
     total = at
 
     path_table = paths(start)

@@ -92,7 +92,8 @@ void Drive::unlock(unsigned step) {
     m_device.command(0x50 + step, word, &m_status, [this, step](bool) { unlock(step + 1); });
 }
 
-void Drive::seek(uint32_t block) {
+void Drive::seek(uint32_t block, bool slow) {
+    m_slow = slow;
     m_restart = true;
     m_next = block;
     m_tries = 0;
@@ -151,13 +152,18 @@ void Drive::done(bool success) {
 }
 
 const uint8_t* Drive::sector() {
-    if (++m_waits > c_patience) m_failed = true;
+    m_asked = m_in == m_out || m_restart;
     if (m_restart) return nullptr;
     if (m_in != m_out) return reinterpret_cast<const uint8_t*>(m_ring[m_out % c_sectors]);
     // The ring was full. Start again only now that it is empty, as every start
     // takes the drive some time.
     if (!m_busy && !m_failed) start();
     return nullptr;
+}
+
+void Drive::field() {
+    if (m_asked && ++m_waits > c_patience) m_failed = true;
+    m_asked = false;
 }
 
 void Drive::next() {
@@ -169,7 +175,7 @@ bool Drive::acknowledge(const psyqo::CDRomDevice::Response&) {
     switch (getState()) {
         case DriveState::SETLOC:
             setState(DriveState::SETMODE);
-            send(Command::SETMODE, uint8_t(0xa0));  // double speed, whole sectors
+            send(Command::SETMODE, uint8_t(m_slow ? 0x20 : 0xa0));  // whole sectors, double speed
             break;
         case DriveState::SETMODE:
             setState(DriveState::READ);

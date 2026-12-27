@@ -78,9 +78,10 @@ constexpr uint32_t c_block = 2048;
 // Returns the header, the subheader and the data of a sector of the track, or
 // nothing if it isn't there yet, or can't be read. For the difference see
 // notYet(). It stays until pass() or another one is asked for.
-const uint8_t* System::sector(uint32_t block) {
-    if (!m_streaming || block < m_block || block > m_block + 16) {
-        m_platform.seek(m_track + block);
+const uint8_t* System::sector(uint32_t block, bool slow) {
+    if (!m_streaming || block < m_block || block > m_block + 16 || (slow && !m_slow)) {
+        m_platform.seek(m_track + block, slow);
+        m_slow = slow;
         m_streaming = true;
         m_block = block;
     }
@@ -213,6 +214,7 @@ uint16_t System::find(const char* name, unsigned from, Path& path, unsigned& num
     for (; m_progress < blocks; m_progress++) {
         const uint32_t block = first + m_progress;
         if (m_cached != block) {
+            if (m_play.path) return error::DeviceBusy;
             const uint8_t* s = sector(block);
             if (!s) return notYet();
             for (uint32_t i = 0; i < c_block; i++) m_records[i] = s[c_data + i];
@@ -302,6 +304,7 @@ bool System::onDisc(const char* name) const {
 // Copies up to `count` bytes from the position of a path to guest memory;
 // m_progress of them are already there.
 uint16_t System::readDisc(Path& p, uint32_t to, uint32_t count, bool line) {
+    if (m_play.path) return error::DeviceBusy;
     if (m_progress == 0 && p.position >= p.size && count) return error::EndOfFile;
     bool last = false;
     while (!last && m_progress < count && p.position < p.size) {
@@ -355,8 +358,9 @@ void System::copy(uint32_t to, const uint8_t* from, uint32_t size) {
 }
 
 // Starts the program that the label of the disc names.
-void System::insert() {
+void System::insert(const char* program) {
     reset();
+    m_program = program;
     m_mount = Mount::Look;
     m_streaming = false;
     m_track = m_progress = 0;
@@ -369,7 +373,7 @@ uint16_t System::boot() {
         m_progress = 0;
         m_boot = {};
         Line<160> line;
-        line.text("Disc: ").text(m_volume).text("\nProgram: ").text(m_application).put('\n');
+        line.text("Disc: ").text(m_volume).text("\nProgram: ").text(m_program ? m_program : m_application).put('\n');
         unsigned length = 0;
         while (line.c_str()[length]) length++;
         m_platform.print(line.c_str(), length);
@@ -378,7 +382,7 @@ uint16_t System::boot() {
         Path path;
         unsigned number;
         // The label has a path name, from the root.
-        const char* name = m_application;
+        const char* name = m_program ? m_program : m_application;
         if (name[0] == '/' && onDisc(name)) name += 3;
         if (const uint16_t e = find(name, 1, path, number)) return e;
         if (path.directory) return error::NoAccess;

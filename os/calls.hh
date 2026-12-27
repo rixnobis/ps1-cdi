@@ -79,6 +79,10 @@ enum : uint16_t {
     DevNm = 0x0e,
     FD = 0x0f,
     Attr = 0x1c,
+    Play = 0x2d,
+    Abort = 0x31,
+    Pause = 0x33,
+    Cont = 0x37,
     GC = 0x52,  // graphics cursor
     DC = 0x56,  // display control
     PT = 0x59,  // pointing device
@@ -96,8 +100,11 @@ enum : uint16_t {
     UnknownService = 208,
     EndOfFile = 211,
     NoAccess = 214,
+    BadProcess = 224,
     ReadError = 244,
     WrongType = 249,
+    DeviceBusy = 250,
+    Aborted = 0x060a,
     BadPathName = 215,
     PathNotFound = 216,
     FileExists = 218,

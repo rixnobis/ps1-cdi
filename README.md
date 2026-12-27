@@ -18,6 +18,10 @@ It is early. What works today, checked on a SCPH-1001 if not said otherwise:
 - program modules: header, CRC, initialized data and its pointers, parameters, stack;
 - discs, in PCSX-Redux only so far: the loader starts from the disc, finds the CD-i track and starts the program that
   its label names, and that one can open and read files, change directories, and read raw sectors;
+- reading in real time (`SS_Play`): sectors at the speed of a player, 75 in a second, into the program's buffers by kind and
+  channel, with a signal for each full one, for triggers and for the end. `tests/play.s` checks 45 things about it. On the
+  console this ran with the track in memory, from the drive only in PCSX-Redux;
+- signals, and a routine of the program that takes them;
 - memory, time, sleep, the terminal (text on the screen and on the debug output), and files in `/nvr`, which are kept
   in memory and lost at power-off;
 - pictures made with the display control calls (`SS_DC`): both planes, 4, 7 and 8 bits per pixel, the colors, color keys,
@@ -59,7 +63,7 @@ Double resolution pictures have 768 pixels in a line and the screen here 384, so
 picture are cut off at 16 and 235 before the brightness and the mixing, on a player maybe after it.
 
 Not there yet: RGB pictures, the drawing calls
-(`SS_DM`, `SS_DR`), the graphics cursor, sound, real-time reading and CD audio, signals, trap handler modules, and the timing of
+(`SS_DM`, `SS_DR`), the graphics cursor, sound and CD audio, the error maps of `SS_Play`, trap handler modules, and the timing of
 the player's CPU. No commercial title runs, and none may ever.
 
 ## Building
@@ -85,7 +89,7 @@ tools/mkdisc.py -exe ps1/cdi.ps-exe -app FOX -o fox FOX=tests/foxdisc.mod PICTUR
 This is an ordinary PlayStation disc, and the CD-i track is one file on it, `CDI.IMG`, of whole sectors. All sector
 numbers in the track count from the start of that file. `make DISC=1 TRACK=<file>` puts a small track into the loader instead,
 for a console without the disc; `mkdisc.py -label` makes one. When there is a CD-i disc label in sector 16 of the disc itself, they
-count from the start of the disc. There is no license data in the image; a console that insists on it gets it with
+count from the start of the disc. `EXTRA='-DPROGRAM=\"FILES\"'` starts another program than the one in the label. There is no license data in the image; a console that insists on it gets it with
 `-license`.
 
 The same code runs on a PC, and takes a module or a disc image:
@@ -102,7 +106,7 @@ ps1-cdi/host/out/run -v ps1-cdi/tests/hello.mod
 - `os/`: modules, memory, paths and system calls.
 - `ps1/`: the PlayStation program.
 - `tests/`: program modules with their sources: `hello`, `fox`, `aurora`, `iris`, `scenes`, and `files`, which checks 29 things about reading from a disc
-  that `files.py` makes for it. And `runlength`, which checks and measures the run-length code on the console.
+  that `files.py` makes for it, and `play` with `play.py`, for reading in real time. And `runlength`, which checks and measures the run-length code on the console.
 - `host/`: the PC program, and `vectors`, which runs the user-mode half of
   [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000): 158659 instructions, and all of them end with the
   right registers, memory and flags. `jit` does the same with the translator, on a small interpreter for the console's

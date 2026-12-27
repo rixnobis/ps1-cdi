@@ -130,6 +130,7 @@ uint16_t System::callPath(uint16_t code) {
     if (!p) return error::BadPath;
     switch (code) {
         case call::Close:
+            if (m_play.path == p) m_play.path = nullptr;
             p->kind = Kind::Closed;
             return 0;
         case call::Dup:
@@ -361,6 +362,24 @@ uint16_t System::setStat() {
         case stat::PT:
             if (p.kind == Kind::Pointer) return pointer(p, true);
             break;
+    }
+    if (p.kind == Kind::Disc) {
+        switch (m_cpu.d[1] & 0xffff) {
+            case stat::Play:
+                return startPlay(p);
+            case stat::Abort:
+                if (m_play.path) endPlay(error::Aborted);
+                return 0;
+            case stat::Pause:
+                m_play.paused = true;
+                return 0;
+            case stat::Cont:
+                m_play.paused = false;
+                return 0;
+        }
+        describe(call::SetStt);
+        stop("the disc can't do this yet");
+        return 0;
     }
     return error::UnknownService;
 }

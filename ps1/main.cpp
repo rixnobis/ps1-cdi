@@ -55,12 +55,15 @@ namespace {
 
 // The program's memory. Its addresses are this array's own physical ones, so
 // a pointer of the program is a pointer here.
+#ifndef GUEST
 #ifdef TRACK
-alignas(16) uint8_t s_guest[0x100000];
+#define GUEST 0x100000
 #else
 // More than the megabyte of a player, whose system takes some of it.
-alignas(16) uint8_t s_guest[0x128000];
+#define GUEST 0x128000
 #endif
+#endif
+alignas(16) uint8_t s_guest[GUEST];
 
 class App final : public psyqo::Application {
     void prepare() override;
@@ -151,13 +154,21 @@ struct Console final : cdi::Platform {
         return buttons;
     }
 #ifdef TRACK
-    void seek(uint32_t block) override { m_sector = block; }
-    const uint8_t* sector() override { return driveFailed() ? nullptr : c_track + 12 + m_sector * 2352; }
+    // As fast as from a disc, but it is there at once.
+    void seek(uint32_t block, bool slow) override {
+        m_first = m_sector = block;
+        m_start = scanlines();
+        m_rate = slow ? 75 : 150;
+    }
+    const uint8_t* sector() override {
+        if (driveFailed() || (scanlines() - m_start) * m_rate / c_linesPerSecond <= m_sector - m_first) return nullptr;
+        return c_track + 12 + m_sector * 2352;
+    }
     void next() override { m_sector++; }
     bool driveFailed() override { return m_sector >= uint32_t(c_trackEnd - c_track) / 2352; }
-    uint32_t m_sector = 0;
+    uint32_t m_sector = 0, m_first = 0, m_start = 0, m_rate = 150;
 #else
-    void seek(uint32_t block) override { s_drive.seek(block); }
+    void seek(uint32_t block, bool slow) override { s_drive.seek(block, slow); }
     const uint8_t* sector() override { return s_drive.sector(); }
     void next() override { s_drive.next(); }
     bool driveFailed() override { return s_drive.failed(); }
@@ -233,7 +244,11 @@ void MainScene::start(StartReason) {
 #ifndef TRACK
     s_drive.reset();
 #endif
+#ifdef PROGRAM
+    s_system.insert(PROGRAM);
+#else
     s_system.insert();
+#endif
 #else
     if (const uint16_t e = s_system.load(c_module, sizeof(c_module))) {
         s_console.m_quiet = false;
@@ -244,6 +259,9 @@ void MainScene::start(StartReason) {
 }
 
 void MainScene::frame() {
+#if defined(DISC) && !defined(TRACK)
+    s_drive.field();
+#endif
     if (!m_done) {
         const uint32_t start = s_fieldStart = scanlines();
         s_translated = s_refused = false;

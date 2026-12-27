@@ -55,8 +55,9 @@ struct Platform {
     // ahead as it has room. sector() is the next one of them: 4 bytes of
     // header, 8 of subheader, and the data, at an address that can be divided
     // by four. It is null while the drive is not that far, and stays the same
-    // until next(). driveFailed() is for one that will never come.
-    virtual void seek(uint32_t) {}
+    // until next(). driveFailed() is for one that will never come. With `slow`
+    // they have to come at the speed of a player, 75 in a second.
+    virtual void seek(uint32_t, bool slow) {}
     virtual const uint8_t* sector() { return nullptr; }
     virtual void next() {}
     virtual bool driveFailed() { return true; }
@@ -79,8 +80,8 @@ class System {
     // OS-9 error code.
     uint16_t load(const uint8_t* module, uint32_t size, const char* parameters = "");
     // The same with the program that is named on the disc in the drive. That
-    // takes a while, during run().
-    void insert();
+    // takes a while, during run(). With a name it is another one from that disc.
+    void insert(const char* program = nullptr);
     Status run(int32_t instructions);
     // Has to be called once for every field of video. Hands the picture to the
     // sink, if the program shows one.
@@ -121,6 +122,11 @@ class System {
         bool directory, raw;
     };
     enum class Wait : uint8_t { Nothing, Until, Event, Call, Boot };
+    struct Play {
+        Path* path;  // null when there is none
+        uint32_t control, sector;
+        bool paused;
+    };
     struct Table {
         uint32_t at;  // 0 when free
         uint16_t count;
@@ -130,6 +136,7 @@ class System {
     struct Pointer {
         int x, y, originX, originY;
         uint32_t buttons;
+        uint16_t signal;  // to be sent once when it changes
     };
 
     void reset();
@@ -165,7 +172,7 @@ class System {
     enum class Mount : uint8_t { None, Look, Search, Label, Table, Done };
     static constexpr Error c_again = 0xffff;  // the call has to be made again in the next field
     static constexpr uint32_t c_subheader = 4, c_data = 12;
-    const uint8_t* sector(uint32_t block);
+    const uint8_t* sector(uint32_t block, bool slow = false);
     void pass();
     Error notYet();
     Error mount();
@@ -177,6 +184,13 @@ class System {
     bool onDisc(const char* name) const;
     Error readDisc(Path& path, uint32_t to, uint32_t count, bool line);
     void copy(uint32_t to, const uint8_t* from, uint32_t size);
+
+    // play.cpp
+    Error startPlay(Path& path);
+    void play();
+    void playSector(const uint8_t* s);
+    bool store(const uint8_t* s, uint32_t channel, uint32_t submode);
+    void endPlay(Error, uint32_t submode = 0);
 
     // video.cpp
     void resetVideo();
@@ -192,10 +206,24 @@ class System {
     Error time();
     Error sleep();
 
+    // Signals. They wait in a queue until the program may take them: between two of
+    // its instructions, but not in the middle of a system call.
+    static constexpr Error c_restored = 0xfffe;  // the registers are right already
+    void send(uint16_t signal);
+    bool signaled() const { return m_awake || (m_signals && !m_masked); }
+    void intercept();
+    Error returnFromIntercept();
+
     Platform& m_platform;
     m68k::State& m_cpu;
     uint32_t m_module = 0, m_calls = 0, m_instructions = 0, m_exitCode = 0, m_until = 0;
     uint32_t m_signalHandler = 0, m_signalData = 0;
+    static constexpr unsigned c_signals = 32;
+    uint16_t m_queue[c_signals];
+    unsigned m_signals = 0, m_masked = 0;
+    bool m_awake = false;    // by a signal that does only that
+    bool m_forever = false;  // a sleep without an end
+    uint16_t m_lineSignal = 0, m_lineCount = 0;
     Wait m_wait = Wait::Nothing;
     bool m_trace = false, m_stopped = false, m_exited = false, m_event = false;
     int m_lines = 240;
@@ -211,7 +239,8 @@ class System {
     Display m_display;
 
     Mount m_mount = Mount::None;
-    bool m_streaming = false;
+    bool m_streaming = false, m_slow = false;
+    Play m_play = {};
     uint16_t m_call = 0;      // the one that has to be made again
     uint32_t m_progress = 0;  // how far it is
     uint32_t m_track = 0;     // where the CD-i track starts, all other numbers count from there
@@ -220,6 +249,7 @@ class System {
     uint32_t m_table = 0, m_tableSize = 0, m_cached = 0, m_searched = 0;
     unsigned m_working = 1, m_execution = 1;  // the current directories
     Path m_boot = {};
+    const char* m_program = nullptr;
     char m_volume[33] = {}, m_application[129] = {};
     uint8_t m_records[2048];      // the last sector of a directory
     uint8_t m_directories[8192];  // the path table

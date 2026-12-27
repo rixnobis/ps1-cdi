@@ -58,6 +58,9 @@ void System::reset() {
     m_cpu = {};
     m_calls = m_instructions = m_exitCode = 0;
     m_signalHandler = 0;
+    m_signals = m_masked = m_lineSignal = 0;
+    m_awake = m_forever = false;
+    m_play = {};
     m_wait = Wait::Nothing;
     m_mount = Mount::None;
     m_stopped = m_exited = false;
@@ -223,13 +226,19 @@ constexpr int32_t c_callCost = 10;
 System::Status System::run(int32_t instructions) {
     if (m_exited) return Status::Exited;
     if (m_stopped) return Status::Stopped;
+    play();
     if (m_wait == Wait::Until) {
-        if ((int32_t)(m_platform.ticks() - m_until) < 0) return Status::Waiting;
+        const int32_t left = m_forever ? 0 : m_until - m_platform.ticks();
+        if (!signaled() && (m_forever || left > 0)) return Status::Waiting;
+        m_cpu.d[0] = left > 0 ? left : 0;
+        m_awake = false;
         m_wait = Wait::Nothing;
     }
     if (m_wait == Wait::Event) {
-        if (!m_event) return Status::Waiting;
-        m_cpu.d[1] = 1;
+        // A signal ends this too, and the value of the event is still a zero then.
+        if (!m_event && !signaled()) return Status::Waiting;
+        m_cpu.d[1] = m_event;
+        m_awake = false;
         m_wait = Wait::Nothing;
     }
     if (m_wait == Wait::Boot) {
@@ -249,6 +258,9 @@ System::Status System::run(int32_t instructions) {
         if (m_wait != Wait::Nothing) return Status::Waiting;
     }
     while (instructions > 0) {
+        intercept();
+        if (m_exited) return Status::Exited;
+        if (m_stopped) return Status::Stopped;
 #ifdef M68K_JIT
         const m68k::Stop why = m68k::jit::run(m_cpu, instructions);
 #else
@@ -293,6 +305,7 @@ void System::finish(uint16_t e) {
         m_wait = Wait::Call;
         return;
     }
+    if (e == c_restored) return;
     m_cpu.c = e != 0;
     if (!e) return;
     m_cpu.d[1] = (m_cpu.d[1] & 0xffff0000) | e;
@@ -320,6 +333,32 @@ uint16_t System::dispatch(uint16_t code) {
             m_signalHandler = a[0];
             m_signalData = a[6];
             return 0;
+        case call::Send:
+            // There is only this one process. Zero means all the others.
+            if ((d[0] & 0xffff) > 2 || (d[0] & 0xffff) == 1) return error::BadProcess;
+            if (d[0] & 0xffff) {
+                if (d[1] & 0xffff) {
+                    send(d[1]);
+                } else {
+                    m_exited = true;
+                    m_exitCode = 0;
+                }
+            }
+            return 0;
+        case call::SigMask:
+            if (d[0]) return error::IllegalParameter;
+            if (d[1] == 0) {
+                m_masked = 0;
+            } else if (d[1] == 1) {
+                m_masked++;
+            } else if (d[1] == 0xffffffff) {
+                if (m_masked) m_masked--;
+            } else {
+                return error::IllegalParameter;
+            }
+            return 0;
+        case call::RTE:
+            return returnFromIntercept();
         case call::SRqMem:
         case call::SRqCMem: {
             // The two video banks have a color of their own on a CD-i player.
@@ -390,19 +429,88 @@ uint16_t System::time() {
 
 uint16_t System::sleep() {
     auto& d = m_cpu.d;
-    if (d[0] == 0) {
-        stop("F$Sleep with no end, and nothing can wake the program up");
-        return 0;
-    }
+    m_masked = 0;
     uint32_t ticks = d[0];
+    m_forever = ticks == 0;
     if (ticks & 0x80000000) {  // 256ths of a second
         ticks &= 0x7fffffff;
         ticks = ticks / 256 * 100 + (ticks % 256 * 100 + 255) / 256;
     }
-    d[0] = 0;
+    if (signaled()) {
+        m_awake = false;
+        return 0;
+    }
+    if (m_forever && !m_play.path && !m_lineSignal && !m_pointers[0].signal && !m_pointers[1].signal) {
+        stop("F$Sleep with no end, and nothing can wake the program up");
+        return 0;
+    }
     m_until = m_platform.ticks() + ticks;
     m_wait = Wait::Until;
     return 0;
+}
+
+void System::send(uint16_t signal) {
+    if (!signal) return;  // in the blocks of the drivers that is none
+    if (m_trace) m_platform.note(Line<32>().text("signal ").dec(signal).c_str());
+    if (signal == 1) {
+        m_awake = true;
+        return;
+    }
+    if (m_signals == c_signals) {
+        stop("too many signals that the program doesn't take");
+        return;
+    }
+    m_queue[m_signals++] = signal;
+}
+
+// What a signal takes on the program's stack: d0 to d7, a0 to a6, pc, the
+// flags, and a mark, for F$RTE to know it by. It has the size that the manual
+// gives, the order is ours.
+constexpr uint32_t c_frame = 70, c_mark = 0x53696721;
+
+// Has the program's routine called for the first signal in the queue.
+void System::intercept() {
+    if (!m_signals || m_masked) return;
+    const uint16_t signal = m_queue[0];
+    m_signals--;
+    for (unsigned i = 0; i < m_signals; i++) m_queue[i] = m_queue[i + 1];
+    if (!m_signalHandler) {
+        m_exited = true;
+        m_exitCode = signal;
+        return;
+    }
+    const uint32_t at = m_cpu.a[7] - c_frame;
+    if ((at & 1) || !range(at, c_frame)) {
+        stop("no stack for a signal");
+        return;
+    }
+    for (int i = 0; i < 8; i++) Guest::put32(at + i * 4, m_cpu.d[i]);
+    for (int i = 0; i < 7; i++) Guest::put32(at + 32 + i * 4, m_cpu.a[i]);
+    // A flag that nobody reads anymore can hold anything.
+    const uint32_t flags = (m_cpu.x & 1) << 4 | m_cpu.n >> 31 << 3 | (m_cpu.z == 0) << 2 | m_cpu.v >> 31 << 1 | (m_cpu.c & 1);
+    Guest::put32(at + 60, m_cpu.pc);
+    Guest::put16(at + 64, flags);
+    Guest::put32(at + 66, c_mark);
+    m_masked = 1;
+    m_cpu.a[7] = at;
+    m_cpu.d[1] = signal;
+    m_cpu.a[6] = m_signalData;
+    m_cpu.pc = m_signalHandler;
+}
+
+uint16_t System::returnFromIntercept() {
+    const uint32_t at = m_cpu.a[7];
+    if ((at & 1) || !range(at, c_frame) || Guest::get32(at + 66) != c_mark) {
+        stop("F$RTE without a signal");
+        return 0;
+    }
+    for (int i = 0; i < 8; i++) m_cpu.d[i] = Guest::get32(at + i * 4);
+    for (int i = 0; i < 7; i++) m_cpu.a[i] = Guest::get32(at + 32 + i * 4);
+    m_cpu.pc = Guest::get32(at + 60);
+    m_cpu.ccr(Guest::get16(at + 64));
+    m_cpu.a[7] = at + c_frame;
+    m_masked = 0;
+    return c_restored;
 }
 
 }  // namespace cdi
