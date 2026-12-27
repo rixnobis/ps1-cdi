@@ -59,7 +59,11 @@ void System::blackBox(const char* why) {
     m_boxes++;
     const auto say = [&](const char* text) { m_platform.log(text); };
     const auto time = [](Line<160>& line, uint32_t t) { line.dec(t / 100).put('.').dec(t / 10 % 10).dec(t % 10); };
+#ifdef VERSION
+    say("==== ps1-cdi black box, " VERSION " ====");
+#else
     say("==== ps1-cdi black box ====");
+#endif
     Line<160> line;
     line.text(why).text(", at ");
     time(line, m_platform.ticks());

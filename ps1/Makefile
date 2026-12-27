@@ -53,6 +53,10 @@ CPPFLAGS += -DTRACK=\"$(abspath $(TRACK))\"
 SRCS += track.S
 endif
 CPPFLAGS += $(EXTRA)
+# What the log begins with. A release is built with VERSION=<tag>.
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null)
+VARIANT = $(if $(findstring STATS,$(EXTRA)), speed,$(if $(findstring TRACE,$(EXTRA)), trace))
+main.o ../os/blackbox.o: CPPFLAGS += '-DVERSION="$(VERSION)$(VARIANT)"'
 LDFLAGS += -Wl,--wrap=_ZN5psyqo6Kernel8Internal5abortEPKcSt15source_location
 
 include ../nugget/psyqo/psyqo.mk

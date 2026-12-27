@@ -325,6 +325,7 @@ void App::createScene() {
 }
 
 void MainScene::start(StartReason) {
+    ramsyscall_printf("ps1-cdi %s\n", VERSION);
     cdi::Guest::low = reinterpret_cast<uint32_t>(s_guest) & 0x1fffff;
     cdi::Guest::size = sizeof(s_guest);
 #ifdef M68K_JIT
