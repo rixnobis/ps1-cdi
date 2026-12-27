@@ -2090,6 +2090,9 @@ Stop interpret(State& s) {
 #else
     const Stop why = m68k::run<GuestBus>(s, 1);
 #endif
+#ifdef STATS
+    g_stats.kinds[(s.op >> 6) & 1023]++;
+#endif
     if (why == Stop::Budget) {
         s.left = left;
         s.stop = Stop::None;

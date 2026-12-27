@@ -59,6 +59,9 @@ struct Stats {
     uint32_t blocks, words, resets, links;
     uint32_t steps;  // instructions that went through the interpreter
     uint32_t exits;  // returns from translated code
+#ifdef STATS
+    uint32_t kinds[1024];  // the ones that were interpreted, by the upper ten bits
+#endif
 };
 extern Stats g_stats;
 

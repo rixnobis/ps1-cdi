@@ -239,7 +239,39 @@ bool mayTranslate() {
 #endif
 #ifdef STATS
 uint32_t s_busy;  // scanlines spent in the program and its system calls
-uint32_t s_drawing, s_unpacking, s_took, s_most, s_late;
+uint32_t s_drawing, s_unpacking, s_took, s_most, s_fields, s_instructions, s_rows, s_runs;
+
+// Every two seconds, what the time went to. All times are scanlines.
+void speed() {
+    static uint32_t s_frames, s_start, s_calls, s_steps, s_blocks;
+    s_frames++;
+    if (s_fields < 120) return;
+    const uint32_t now = scanlines(), calls = s_system.calls();
+    ramsyscall_printf("speed: %u fields, %u pictures, %u lines, %u in the longest\n", s_fields, s_frames, now - s_start, s_most);
+    ramsyscall_printf("  program %u lines, %u instructions, %u calls", s_busy, s_instructions, calls - s_calls);
+#ifdef M68K_JIT
+    auto& t = m68k::jit::g_stats;
+    ramsyscall_printf(", %u interpreted, %u new blocks of %u\n  interpreted:", t.steps - s_steps, t.blocks - s_blocks, t.blocks);
+    s_steps = t.steps;
+    s_blocks = t.blocks;
+    for (int n = 0; n < 6; n++) {
+        unsigned best = 0;
+        for (unsigned i = 1; i < 1024; i++) {
+            if (t.kinds[i] > t.kinds[best]) best = i;
+        }
+        if (!t.kinds[best]) break;
+        ramsyscall_printf(" %04x %u", best << 6, t.kinds[best]);
+        t.kinds[best] = 0;
+    }
+    for (auto& k : t.kinds) k = 0;
+#endif
+    ramsyscall_printf("\n  picture %u lines, %u of them unpacking, %u rows, %u runs\n", s_drawing, s_unpacking, s_rows, s_runs);
+    auto& a = s_sound.stats;
+    ramsyscall_printf("  sound %u lines so far, %u sectors, %u gaps, %u dropped\n", a.lines, a.sectors, a.gaps, a.dropped);
+    s_frames = s_fields = s_busy = s_drawing = s_unpacking = s_most = s_instructions = s_rows = s_runs = 0;
+    s_start = now;
+    s_calls = calls;
+}
 #endif
 
 void App::prepare() {
@@ -311,6 +343,9 @@ void MainScene::frame() {
             if (fields == 0) fields = 1;
             s_counted += fields * c_fieldLines;
         }
+#ifdef STATS
+        s_fields += fields;
+#endif
         for (; fields > 1; fields--) {
             s_system.run(1000);
             s_system.missedField();
@@ -322,15 +357,7 @@ void MainScene::frame() {
 #ifdef STATS
         const uint32_t took = scanlines() - start, count = s_system.instructions() - before;
         s_busy += s_took = took;
-        if (count > 10000) {
-#ifdef M68K_JIT
-            const auto& t = m68k::jit::g_stats;
-            ramsyscall_printf("%u instructions in %u lines; so far %u interpreted, %u blocks, %u words, %u links\n", count,
-                              took, t.steps, t.blocks, t.words, t.links);
-#else
-            ramsyscall_printf("%u instructions in %u lines\n", count, took);
-#endif
-        }
+        s_instructions += count;
 #endif
         if (status == cdi::System::Status::Exited) {
             s_console.note(cdi::Line<64>()
@@ -359,26 +386,11 @@ void MainScene::frame() {
         s_drew = scanlines() - began;
 #ifdef STATS
         s_drawing += s_drew;
-        if (s_took + s_drew > 280) ramsyscall_printf("%u lines, then %u for the picture\n", s_took, s_drew);
         if (s_took + s_drew > s_most) s_most = s_took + s_drew;
-        if (s_took + s_drew >= c_fieldLines) s_late++;
         s_unpacking += s_renderer.stats.unpacking;
-        static uint32_t s_frames, s_before, s_start, s_rows;
         s_rows += s_renderer.stats.rows;
-        if (++s_frames == 60) {
-            const uint32_t now = scanlines(), count = s_system.instructions();
-            ramsyscall_printf("60 fields in %u lines, %u of them for %u instructions, %u rows copied, %u runs in the last\n",
-                              now - s_start, s_busy, count - s_before, s_rows, s_renderer.stats.runs);
-            ramsyscall_printf("  %u lines for the picture, %u of them to unpack it; %u in the longest field, %u too long\n",
-                              s_drawing, s_unpacking, s_most, s_late);
-            if (const auto& t = s_sound.stats; t.sectors) {
-                ramsyscall_printf("  sound: %u sectors, %u with emphasis, %u starts, %u gaps, %u dropped, %u clock corrections, %u lines for it\n",
-                                  t.sectors, t.emphasis, t.starts, t.gaps, t.dropped, t.corrections, t.lines);
-            }
-            s_frames = s_rows = s_busy = s_drawing = s_unpacking = s_most = s_late = 0;
-            s_start = now;
-            s_before = count;
-        }
+        s_runs += s_renderer.stats.runs;
+        speed();
 #endif
     } else {
         gpu().clear();
