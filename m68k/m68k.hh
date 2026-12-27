@@ -65,6 +65,7 @@ struct State {
     // and X are 0 or 1.
     uint32_t n, z, v, c, x;
     int32_t left;       // instructions still to run; a stop sets it to zero
+    int32_t unused;     // and what it was before that
     uint32_t at;        // address of the current instruction
     uint32_t address;   // what a bad access tried to reach
     uint16_t op;
@@ -81,7 +82,10 @@ struct State {
         c = f & 1;
     }
     void halt(Stop why) {
-        if (stop == Stop::None) stop = why;
+        if (stop == Stop::None) {
+            stop = why;
+            unused = left;
+        }
         left = 0;
     }
     void halt(Stop why, uint32_t where) {
@@ -93,5 +97,7 @@ struct State {
 // Runs at most `count` instructions. Bus is one of the classes in bus.hh.
 template <typename Bus>
 Stop run(State&, int32_t count);
+// How many it did run.
+inline int32_t executed(const State& s, int32_t count) { return count - s.unused; }
 
 }  // namespace m68k

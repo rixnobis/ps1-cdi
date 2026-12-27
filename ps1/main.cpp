@@ -25,7 +25,8 @@ SOFTWARE.
 */
 
 // The PlayStation program: runs the CD-i module built into it, with its
-// terminal on the screen and on the debug output.
+// terminal and its pictures on the screen. What it writes to the terminal
+// goes to the debug output too.
 
 #include <stdint.h>
 
@@ -34,17 +35,19 @@ SOFTWARE.
 #include "module.h"
 #include "os/system.hh"
 #include "os/text.hh"
+#include "psyqo/advancedpad.hh"
 #include "psyqo/application.hh"
 #include "psyqo/font.hh"
 #include "psyqo/gpu.hh"
 #include "psyqo/hardware/cpu.hh"
 #include "psyqo/scene.hh"
+#include "video.hh"
 
 namespace {
 
 // The program's memory. Its addresses are this array's own physical ones, so
 // a pointer of the program is a pointer here.
-alignas(16) uint8_t s_guest[0x160000];
+alignas(16) uint8_t s_guest[0x158000];
 
 class App final : public psyqo::Application {
     void prepare() override;
@@ -52,6 +55,7 @@ class App final : public psyqo::Application {
 
   public:
     psyqo::Font<> m_font;
+    psyqo::AdvancedPad m_pad;
 };
 
 App g_app;
@@ -85,7 +89,7 @@ class Terminal {
         for (int i = 0; i < c_lines; i++) {
             const char* line = m_text[(m_line + 1 + i) % c_lines];
             if (!*line) continue;
-            g_app.m_font.print(gpu, line, {{.x = 0, .y = int16_t(8 + i * 16)}},
+            g_app.m_font.print(gpu, line, {{.x = 32, .y = int16_t(8 + i * 16)}},
                                {{.r = 220, .g = 220, .b = 220}});
         }
     }
@@ -114,10 +118,29 @@ struct Console final : cdi::Platform {
         const uint32_t now = scanlines();
         return now / c_linesPerSecond * 100 + now % c_linesPerSecond * 100 / c_linesPerSecond;
     }
+    uint32_t pointer(unsigned device, int& dx, int& dy) override {
+        typedef psyqo::AdvancedPad Pad;
+        const auto pad = device ? psyqo::AdvancedPad::Pad::Pad2a : psyqo::AdvancedPad::Pad::Pad1a;
+        auto held = [pad](Pad::Button b) { return g_app.m_pad.isButtonPressed(pad, b); };
+        if (!g_app.m_pad.isPadConnected(pad)) return 0;
+        constexpr int c_speed = 8;
+        if (held(Pad::Button::Left)) dx -= c_speed;
+        if (held(Pad::Button::Right)) dx += c_speed;
+        if (held(Pad::Button::Up)) dy -= c_speed;
+        if (held(Pad::Button::Down)) dy += c_speed;
+        uint32_t buttons = 0;
+        if (held(Pad::Button::Cross)) buttons |= 1;
+        if (held(Pad::Button::Circle)) buttons |= 2;
+        // The third button of a CD-i controller is the first two together.
+        if (held(Pad::Button::Square) || held(Pad::Button::Triangle)) buttons |= 3;
+        return buttons;
+    }
     bool m_quiet = true;
 } s_console;
 
-cdi::System s_system(s_console);
+// The registers are in the scratchpad.
+cdi::System s_system(s_console, *reinterpret_cast<m68k::State*>(0x1f800000));
+video::Renderer s_renderer(g_app.gpu());
 
 class MainScene final : public psyqo::Scene {
     void start(StartReason) override;
@@ -129,15 +152,17 @@ MainScene s_scene;
 
 void App::prepare() {
     psyqo::GPU::Configuration config;
-    config.set(psyqo::GPU::Resolution::W320)
+    config.set(psyqo::GPU::Resolution::W368)
         .set(psyqo::GPU::VideoMode::NTSC)
         .set(psyqo::GPU::ColorMode::C15BITS)
         .set(psyqo::GPU::Interlace::PROGRESSIVE);
     gpu().initialize(config);
+    video::widen(gpu());
 }
 
 void App::createScene() {
     m_font.uploadSystemFont(gpu());
+    m_pad.initialize();
     pushScene(&s_scene);
 }
 
@@ -156,7 +181,6 @@ void MainScene::start(StartReason) {
 
 void MainScene::frame() {
     if (!m_done) {
-        s_system.field();
         const uint32_t start = scanlines();
         cdi::System::Status status;
         do {
@@ -175,8 +199,26 @@ void MainScene::frame() {
             m_done = true;
         }
     }
-    gpu().clear();
-    s_terminal.draw(gpu());
+    if (s_system.shown()) {
+        s_renderer.begin();
+        s_system.field(s_renderer);
+        s_renderer.end();
+#ifdef STATS
+        static uint32_t s_frames, s_before, s_start, s_rows;
+        s_rows += s_renderer.stats.rows;
+        if (++s_frames == 60) {
+            const uint32_t now = scanlines(), count = s_system.instructions();
+            ramsyscall_printf("60 fields in %u lines, %u instructions, %u rows copied, %u runs in the last\n",
+                              now - s_start, count - s_before, s_rows, s_renderer.stats.runs);
+            s_frames = s_rows = 0;
+            s_start = now;
+            s_before = count;
+        }
+#endif
+    } else {
+        gpu().clear();
+        s_terminal.draw(gpu());
+    }
 }
 
 }  // namespace

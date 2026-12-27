@@ -948,6 +948,7 @@ Stop run(State& s, int32_t count) {
     Core<Bus> core{s};
     s.stop = Stop::None;
     s.left = count;
+    s.unused = 0;
     while (s.left > 0) {
         s.left--;
         core.step();

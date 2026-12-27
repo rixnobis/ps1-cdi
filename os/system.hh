@@ -61,7 +61,8 @@ class System {
         Stopped,  // something this system can't do; a note says what
     };
 
-    explicit System(Platform& platform) : m_platform(platform) {}
+    // The registers are the caller's, who may have fast memory for them.
+    System(Platform& platform, m68k::State& cpu) : m_platform(platform), m_cpu(cpu) {}
 
     // Guest memory is [low, low + size); it has to be set up before load().
     // Takes a program module, checks it and does what F$Fork does. Returns an
@@ -80,6 +81,7 @@ class System {
     uint32_t exitCode() const { return m_exitCode; }
     const m68k::State& cpu() const { return m_cpu; }
     uint32_t calls() const { return m_calls; }
+    uint32_t instructions() const { return m_instructions; }
 
   private:
     typedef uint16_t Error;
@@ -153,8 +155,8 @@ class System {
     Error sleep();
 
     Platform& m_platform;
-    m68k::State m_cpu;
-    uint32_t m_module = 0, m_calls = 0, m_exitCode = 0, m_until = 0;
+    m68k::State& m_cpu;
+    uint32_t m_module = 0, m_calls = 0, m_instructions = 0, m_exitCode = 0, m_until = 0;
     uint32_t m_signalHandler = 0, m_signalData = 0;
     Wait m_wait = Wait::Nothing;
     bool m_trace = false, m_stopped = false, m_exited = false, m_event = false;

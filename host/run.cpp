@@ -140,7 +140,8 @@ int main(int argc, char** argv) {
     cdi::Guest::size = 0x170000;
     cdi::Guest::base = (uint8_t*)calloc(1, 0x200000);
 
-    static cdi::System system(pc);
+    static m68k::State cpu;
+    static cdi::System system(pc, cpu);
     system.trace(verbose);
     if (const uint16_t e = system.load(module, size, arg + 1 < argc ? argv[arg + 1] : "")) {
         return fprintf(stderr, "can't load %s: error %u\n", argv[arg], e), 2;

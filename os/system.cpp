@@ -58,7 +58,7 @@ uint16_t System::load(const uint8_t* module, uint32_t fileSize, const char* para
     if (be16(module + 0x12) != 0x0101) return error::NonExecutable;
 
     m_cpu = {};
-    m_calls = m_exitCode = 0;
+    m_calls = m_instructions = m_exitCode = 0;
     m_signalHandler = 0;
     m_wait = Wait::Nothing;
     m_stopped = m_exited = false;
@@ -216,6 +216,7 @@ System::Status System::run(int32_t instructions) {
     }
     while (true) {
         const m68k::Stop why = m68k::run<Guest>(m_cpu, instructions);
+        m_instructions += m68k::executed(m_cpu, instructions);
         if (why == m68k::Stop::Budget) return Status::Running;
         if (why != m68k::Stop::Trap) {
             Line<96> line;

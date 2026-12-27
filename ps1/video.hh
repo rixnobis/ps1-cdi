@@ -1,0 +1,80 @@
+/*
+
+MIT License
+
+Copyright (c) 2026 PCSX-Redux authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+*/
+
+// Draws the two image planes of a CD-i picture with the GPU. Each plane is an
+// 8 bits per pixel texture with one row for each line of the screen. A row is
+// copied again when the program wrote to its memory, or when the line shows
+// another part of memory than before.
+
+#pragma once
+
+#include <stdint.h>
+
+#include "os/display.hh"
+#include "psyqo/gpu.hh"
+
+namespace video {
+
+constexpr int c_width = 384, c_height = 240;
+
+struct Stats {
+    uint32_t rows, runs;
+};
+
+class Renderer final : public cdi::Display::Sink {
+  public:
+    explicit Renderer(psyqo::GPU& gpu) : m_gpu(gpu) {}
+    // Around one System::field().
+    void begin();
+    void end();
+    Stats stats;
+
+  private:
+    void lines(const cdi::Display&, int first, int last) override;
+    void copyRows(const cdi::Display&, int plane, int first, int last);
+    uint32_t clut(const cdi::Display&, int plane);
+    void draw(const cdi::Display&, int plane, int first, int last, bool blend);
+    uint32_t* reserve(unsigned words);
+
+    // A piece of the list for the GPU.
+    struct Node {
+        uintptr_t head;
+        uint32_t words[12];
+        uint32_t count;
+        size_t getActualFragmentSize() const { return count; }
+    };
+    static constexpr unsigned c_nodes = 256, c_cluts = 128;
+    psyqo::GPU& m_gpu;
+    Node m_buffers[2][c_nodes];
+    unsigned m_node, m_clut[2];
+    uint32_t m_clutVersion[2];
+    uint32_t m_shown[2][c_height];
+};
+
+// 384 pixels for each line, centered. psyqo's widest mode at this pixel clock is 368.
+void widen(psyqo::GPU&);
+
+}  // namespace video
