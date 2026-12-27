@@ -482,6 +482,10 @@ uint16_t System::setStat() {
             break;
     }
     if (p.kind == Kind::Audio) {
+        if ((m_cpu.d[1] & 0xffff) == stat::Abort) {
+            cutOutput();
+            return 0;
+        }
         return without("the audio device", m_cpu.d[1] & 0xffff);
     }
     if (p.kind == Kind::Disc) {

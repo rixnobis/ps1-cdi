@@ -339,6 +339,7 @@ class System {
     Error mixMaps(bool stereo);
     void playMap();
     void endOutput();
+    void cutOutput();
     bool mapHeard() const;
     Error setSound(bool data);
     Error getSound();

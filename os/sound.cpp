@@ -118,6 +118,13 @@ void System::endOutput() {
     send(Guest::get16(status + 2), m_output.owner);
 }
 
+// The same at once.
+void System::cutOutput() {
+    if (mapHeard()) m_platform.silence();
+    endOutput();
+    m_output.next = m_platform.ticks() * 75 - 600;
+}
+
 uint16_t System::outputMap() {
     Map* m = map(m_cpu.d[3]);
     const uint32_t status = m_cpu.a[0];
@@ -238,9 +245,7 @@ uint16_t System::setSound(bool data) {
         case SM_Out:
             return outputMap();
         case SM_Off:
-            if (mapHeard()) m_platform.silence();
-            endOutput();
-            m_output.next = m_platform.ticks() * 75 - 600;
+            cutOutput();
             return 0;
         case SM_Cncl:
             return map(d[3]) ? 0 : error::UnknownId;
