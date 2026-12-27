@@ -218,6 +218,19 @@ start:  moveq   #3,%d0                  | read and write
         moveq   #FIGURES - 1,%d0
 11:     move.l  (front,%a6),(%a0)+
         dbra    %d0,11b
+        .ifdef  EVERY                   | and every line sets what is set already
+        lea     (lines,%a6),%a0
+        move.w  #240 - 1,%d1
+12:     move.l  #0xdc00003f,(%a0)+
+        dbra    %d1,12b
+        move.w  (lct,%a6),%d3
+        moveq   #0,%d4
+        moveq   #0,%d5
+        move.w  #480,%d6
+        moveq   #1,%d7
+        lea     (lines,%a6),%a0
+        dc      DC_WrLCT
+        .endif
         bsr     place
         move.w  (fcta,%a6),%d3
         move.w  (fctb,%a6),%d4
@@ -316,7 +329,11 @@ place:  moveq   #0,%d0
         dbra    %d1,1b
         move.w  (lct,%a6),%d3
         moveq   #0,%d4
+        .ifdef  COLUMN                  | not in front
+        moveq   #COLUMN,%d5
+        .else
         moveq   #0,%d5
+        .endif
         move.w  #480,%d6
         moveq   #1,%d7
         lea     (lines,%a6),%a0

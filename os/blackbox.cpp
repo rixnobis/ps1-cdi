@@ -56,6 +56,7 @@ void System::record(uint16_t code, uint32_t d0, uint32_t d1, uint32_t d2, uint32
 }
 
 void System::blackBox(const char* why) {
+    m_boxes++;
     const auto say = [&](const char* text) { m_platform.log(text); };
     const auto time = [](Line<160>& line, uint32_t t) { line.dec(t / 100).put('.').dec(t / 10 % 10).dec(t % 10); };
     say("==== ps1-cdi black box ====");

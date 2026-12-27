@@ -44,6 +44,7 @@ constexpr int c_width = 384, c_height = 240;
 // What the time of a picture goes to, measured with STATS only.
 enum class Part : uint8_t {
     Tables,  // reading the line tables, and looking for changes in them
+    Sweep,   // looking for changes in code
     Moved,   // lines that are new, or in another place
     Look,    // for what the program wrote to
     Tiles,   // and copying that
@@ -70,6 +71,11 @@ class Renderer final : public cdi::Display::Sink {
     void begin();
     void end();
     Stats stats;
+    bool sign = false;  // a small text in the corner, that there is something in the log
+#ifdef STATS
+    // What comes next is for this part.
+    void now(Part);
+#endif
     // Room for rows of 192 halfwords, or more that are narrower. A row of 15 bits per pixel
     // takes two of them, and goes to two places.
     static constexpr int c_groups = 4, c_groupRows = 24, c_directRows = c_groupRows / 2;
@@ -141,6 +147,7 @@ class Renderer final : public cdi::Display::Sink {
     // Whether the lists of a frame are for tables and pixels that had not changed. Not
     // after the first such field: what a table sets at the bottom still counts at the top.
     bool m_settled[2] = {false, false};
+    void drawSign();
     bool m_same, m_resend, m_started, m_hasCursor;
     cdi::Display::Cursor m_cursor;
     // The cursor is in a list of its own, which is made in every field. Its nodes are behind these.

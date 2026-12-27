@@ -53,6 +53,7 @@ CPPFLAGS += -DTRACK=\"$(abspath $(TRACK))\"
 SRCS += track.S
 endif
 CPPFLAGS += $(EXTRA)
+LDFLAGS += -Wl,--wrap=_ZN5psyqo6Kernel8Internal5abortEPKcSt15source_location
 
 include ../nugget/psyqo/psyqo.mk
 

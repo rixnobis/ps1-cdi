@@ -109,6 +109,8 @@ class System {
 
     // Writes down what happened last.
     void blackBox(const char* why);
+    uint32_t boxes() const { return m_boxes; }  // so many were written
+    const Display& display() const { return m_display; }
     void trace(bool on) { m_trace = on; }
     uint32_t exitCode() const { return m_exitCode; }
     const m68k::State& cpu() const { return m_cpu; }
@@ -497,6 +499,7 @@ class System {
     bool m_streaming = false, m_slow = false;
     Play m_play = {};
     uint32_t m_holds = 0, m_heldTime = 0;
+    uint32_t m_boxes = 0, m_failedPlays = 0;
     uint32_t m_progress = 0;  // how far it is
     uint32_t m_work = 0;      // the same for a function of the C library, which may need several calls
     uint32_t m_library = 0, m_arguments = 0;  // of that function: the data of the module, and the third argument

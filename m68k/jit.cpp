@@ -27,6 +27,10 @@ SOFTWARE.
 #include "m68k/jit.hh"
 
 #include <stddef.h>
+#ifdef M68K_HOST
+#include <stdio.h>
+#include <stdlib.h>
+#endif
 
 #include "common/util/encoder.hh"
 #include "m68k/bus.hh"
@@ -387,6 +391,7 @@ constexpr uint32_t c_arenaWords = 58 * 1024;
 constexpr uint32_t c_arenaWords = 60 * 1024;
 #endif
 constexpr uint32_t c_insnWords = 64;     // more than an instruction takes, with its part of what is around it
+constexpr uint32_t c_coldWords = 16, c_lastWords = 512;
 constexpr uint32_t c_leastWords = 1024;  // a block is only begun with that much room
 constexpr uint32_t c_room = 8192;        // so much is given up at once, or a bit more
 constexpr unsigned c_table = 1024;       // one block for each address modulo this
@@ -425,8 +430,8 @@ uint32_t* s_lists[c_lists];
 uint32_t*& list(uint32_t pc) { return s_lists[(pc >> 1 ^ pc >> 9) % c_lists]; }
 const uint32_t* listed(uint32_t pc);
 
-// Blocks of code that may be replaced have three more words before those, and are in a list for the
-// 4 KB they start in.
+// There are three more words before those. The blocks of code that may be replaced use them, and are in a list
+// for the 4 KB they start in.
 constexpr unsigned c_loose = 3;
 struct Loose {
     uint32_t sum;           // of the code
@@ -524,6 +529,9 @@ void link(uint32_t* site, uint32_t code) {
 // but only if the program doesn't need them anymore: one that takes more room than there is would only ever
 // be translated otherwise. So a piece of the memory is cut off first, and every block in it that the program
 // comes back to is counted. This is the cutting, or with `take`, the piece is given up.
+#ifdef M68K_HOST
+uint32_t s_ends[c_arenaWords];  // for each block, where it ends
+#endif
 struct Piece {
     uint32_t from, to;     // where its blocks begin
     uint32_t end;          // and the first one that isn't in it
@@ -623,19 +631,21 @@ bool findPiece() {
     // When nobody asked for a while, this is probably something new, and then the oldest go at once.
     if (s_saved) {
         s_saved--;
-        begin(s_free - s_arena);
+        begin(s_end - s_arena);
         return true;
     }
     if (!p.open) {
         // All of it is in use, so look again only after a while.
-        if (p.refused && !passed(120)) return false;
+        if (p.refused && !passed(60)) return false;
         p.refused = 0;
-        watch(s_free - s_arena);
+        watch(s_end - s_arena);
         return false;
     }
-    // Figures that move have several pictures of code, and take turns with them.
-    if (!passed(16)) return false;
-    if (p.used * 2 < p.blocks || !p.blocks) return true;
+    // Enough of it is in use when half of the blocks were asked for, and that can show at once. That it is not in use
+    // takes longer: figures that move have several pictures of code, and take turns with them.
+    const bool used = p.used * 2 >= p.blocks && p.blocks;
+    if (!used && !passed(16)) return false;
+    if (!used) return true;
     p.refused++;
     if (p.refused * c_room >= c_arenaWords) {
         p.open = false;
@@ -650,6 +660,17 @@ void takePiece() {
     cut(true);
     s_free = s_arena + s_piece.from;
     s_end = s_arena + s_piece.end;
+#ifdef M68K_HOST
+    for (const uint32_t* l : s_lists) {
+        for (const uint32_t* b = l; b; b = b[1] ? s_arena + b[1] : nullptr) {
+            const uint32_t at = b - s_arena;
+            if (at < s_piece.end && s_ends[at] > s_piece.from) {
+                fprintf(stderr, "the block for %x loses its last %u words\n", b[0], s_ends[at] - s_piece.from);
+                abort();
+            }
+        }
+    }
+#endif
     s_piece.open = false;
     s_piece.refused = 0;
     s_made++;
@@ -2389,6 +2410,7 @@ uint32_t Translator::translate(uint32_t start, uint32_t* block) {
             m_head = p;
         }
         unsigned k = 0;
+        bool full = false;
         for (; k < n; k++) {
             const Insn& i = list[k];
             m_now = &i;
@@ -2408,6 +2430,17 @@ uint32_t Translator::translate(uint32_t start, uint32_t* block) {
             }
             if (m_failed) break;
             m_count++;
+            // What is left has to be enough for the ways out, and for one more instruction.
+            if (k + 1 < n && p + m_colds * c_coldWords + c_lastWords > s_end) {
+                k++;
+                full = true;
+                break;
+            }
+        }
+        if (full) {
+            n = k;
+            interpret = false;
+            continue;
         }
         if (m_failed) {
             // Without that instruction, then.
@@ -2441,6 +2474,12 @@ uint32_t Translator::translate(uint32_t start, uint32_t* block) {
             loose(block).body = addressOf(m_head);
         }
         s_free = p;
+#ifdef M68K_HOST
+        if (s_free > s_end) {
+            fprintf(stderr, "a block of %u instructions at %x is %u words too long\n", n, start, unsigned(s_free - s_end));
+            abort();
+        }
+#endif
         // What comes next without a jump is as busy as this was, so it doesn't have to show that first.
         if (!jumps) {
             if (interpret && okCode(pc)) {
@@ -2489,7 +2528,7 @@ uint32_t find(uint32_t pc) {
     if (g_mayTranslate && !g_mayTranslate()) return 0;
     if (full) takePiece();
     const bool constant = isConstant(pc);
-    if (!constant) s_free += c_loose;
+    s_free += c_loose;  // for all of them, so that everybody knows where a block begins
     uint32_t* const block = s_free;
     s_free += 2;
     if (!constant) loose(block).bytes = 10;  // the longest instruction
@@ -2501,6 +2540,9 @@ uint32_t find(uint32_t pc) {
         l.after = first;
         first = block - s_arena;
     }
+#ifdef M68K_HOST
+    s_ends[block - s_arena] = s_free - s_arena;
+#endif
     e.pc = pc;
     uint32_t*& before = list(pc);
     block[0] = pc | !e.code;
@@ -2516,7 +2558,7 @@ uint32_t find(uint32_t pc) {
     if (!s_saved && !s_piece.open && s_free + c_room / 2 > s_end) {
         const uint32_t code = e.code;
         s_piece.refused = 0;
-        watch(s_free - s_arena);
+        watch(s_end - s_arena);
         return code;
     }
     if (e.code) flush();

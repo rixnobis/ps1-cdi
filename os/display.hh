@@ -116,6 +116,10 @@ struct Display {
     static constexpr uint32_t c_behind = 1u << 31;
     uint32_t start[2][c_maxLines];
 
+#ifdef STATS
+    // Rows that had to be done one by one, and the commands that made them so, by code.
+    mutable uint32_t slow, codes[256];
+#endif
     // Runs the program for a field. Returns whether it asked for a video interrupt.
     bool run(int lines, int width, Sink&);
     // The same for the last field.
@@ -126,6 +130,7 @@ struct Display {
     void flush();
     void newSet();
     bool same(int lines) const;
+    bool nothingNew(int path, uint32_t instruction) const;
     int skipPlain(int line, int lines, int width);
     int walkPlain(int path, int line, int lines, int width);
     template <typename T>
@@ -142,9 +147,13 @@ struct Display {
     uint32_t m_rows[2][c_maxLines];         // the address of the LCT row of each line
     uint32_t m_field[2], m_fieldCount[2];  // the tables of the last field
     int m_lines = 0;
-    // For each line, the address of its row in the LCT if that one does nothing.
+    // For each line, the address of its row in the LCT if that one does nothing, and one more than that if it
+    // only has the address of the pixels.
     uint32_t m_idle[2][c_maxLines];
     uint8_t m_bank[2];
+    // The last command for each of the registers, by the lower five bits of its code: programs set many of
+    // them again in every line.
+    uint32_t m_last[2][32];
     bool m_signal, m_signaled = false;
     uint32_t m_matte[8];     // the registers
     uint16_t m_set;          // the last set

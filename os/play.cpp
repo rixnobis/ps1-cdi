@@ -117,9 +117,9 @@ uint32_t System::bufferFor(uint32_t channel, uint32_t submode) const {
 
 // A disc in a player doesn't wait, so a buffer that is still full when its turn comes ends the play at once
 // there. Here a program can be slower than on a player, and the disc can wait for it: that is a moment
-// without new pictures or sound, and not the end of them. After half a second it is an overrun here too.
+// without new pictures or sound, and not the end of them. After two seconds it is an overrun here too.
 bool System::hold(const uint8_t* s) {
-    constexpr int32_t c_patience = 50;
+    constexpr int32_t c_patience = 200;
     const uint32_t channel = s[c_subheader + 1] & 31, submode = s[c_subheader + 2];
     bool full = false;
     if (s[c_subheader] == m_play.path->number && Guest::get32(m_play.control + PCB_Chan) >> channel & 1 && !heard(channel, submode)) {
@@ -230,6 +230,8 @@ void System::endPlay(uint16_t e, uint32_t submode, const char* why) {
         if (why) line.text(": ").text(why);
         note(line.c_str());
     }
+    // How it came to that is what somebody wants to know then. Some programs try again and again.
+    if (e && e != error::Aborted && m_failedPlays++ < 3) blackBox("a play ended with an error");
 }
 
 }  // namespace cdi

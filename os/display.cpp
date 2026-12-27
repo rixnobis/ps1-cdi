@@ -52,6 +52,8 @@ void Display::execute(int path, uint32_t instruction) {
         }
         return;
     }
+    if (code >= 0xc0 && code < 0xe0) m_last[path][code & 31] = instruction;
+    if (code == 0x78) m_last[path][31] = instruction;  // nothing has the code DFh
     switch (code) {
         case 0x10:
             return;
@@ -115,8 +117,18 @@ void Display::execute(int path, uint32_t instruction) {
     }
 }
 
+// Whether a command of a line table, not for an address or a link, leaves everything as it is.
+inline __attribute__((always_inline)) bool Display::nothingNew(int path, uint32_t instruction) const {
+    const uint32_t code = instruction >> 24, v = instruction & 0xffffff;
+    if (code >= 0x80 && code < 0xc0) return clut[(m_bank[path] << 6) | (code & 63)] == v;
+    if ((code & 0xf8) == 0xd0) return m_matte[code & 7] == v;
+    if (code >= 0xc0 && code < 0xe0) return m_last[path][code & 31] == instruction;
+    if (code == 0x78) return m_last[path][31] == instruction;
+    return code == 0x10 || (code == 0x60 && m_signal);
+}
+
 // Goes on in one of the two tables as long as its rows do nothing, or only have the address of
-// a line. That's most of them, so this keeps everything in registers. Returns the first line
+// a line, or what is set already. That's most of them, so this keeps everything in registers. Returns the first line
 // with something else, and leaves m_row and m_pixels as they were.
 PICTURE_CODE int Display::walkPlain(int path, int line, int lines, int width) {
     const Plane& p = plane[path];
@@ -130,25 +142,43 @@ PICTURE_CODE int Display::walkPlain(int path, int line, int lines, int width) {
     uint32_t clean = 0;  // nobody wrote to the rows below this address
     for (; start < end; start++) {
         if (row) {
-            if (row == *idle && row >= clean && !Guest::block(row - 2) && !Guest::block(row + 31)) {
+            const uint32_t known = *idle;
+            if ((known & ~1) == row && row >= clean && !Guest::block(row - 2) && !Guest::block(row + 31)) {
                 clean = ((row + 31) | (Guest::c_blockSize - 1)) - 30;
             }
-            if (row != *idle || row >= clean) {
+            if ((known & ~1) != row || row >= clean) {
                 // Whole words, as they are in memory.
                 constexpr uint32_t c_nop = 0x1000;
                 const Native* const cell = reinterpret_cast<const Native*>(Guest::host(row));
                 const uint32_t first = cell[0];
                 uint32_t others = (cell[1] ^ c_nop) | (cell[2] ^ c_nop) | (cell[3] ^ c_nop);
                 others |= (cell[4] ^ c_nop) | (cell[5] ^ c_nop) | (cell[6] ^ c_nop) | (cell[7] ^ c_nop);
-                if (others) break;
-                if (first == c_nop) {
+                if (!others && first == c_nop) {
                     *idle = row;
-                } else if ((first & 0xff00) == 0x4000) {
+                } else if (!others && (first & 0xff00) == 0x4000) {
                     at = (first & 0xff) << 16 | first >> 16;
-                    *idle = 0;
+                    *idle = row | 1;
                 } else {
-                    break;
+                    uint32_t to = at;
+                    bool only = true, nothing = true;
+                    const Native* c = cell;
+                    for (const Native* const last = cell + 8; c < last; c++) {
+                        const uint32_t v = *c;
+                        if ((v & 0xffff) == c_nop) continue;
+                        if ((v & 0xff00) == 0x4000) {
+                            to = (v & 0xff) << 16 | v >> 16;
+                            nothing = false;
+                            continue;
+                        }
+                        if (!nothingNew(path, v << 16 | v >> 16)) break;
+                        only = false;
+                    }
+                    if (c < cell + 8) break;
+                    at = to;
+                    *idle = !only ? 0 : nothing ? row : row | 1;
                 }
+            } else if (known & 1) {
+                at = *start;  // from the last field
             }
             *rows = row;
             row += 32;
@@ -297,6 +327,7 @@ PICTURE_CODE bool Display::run(int lines, int width, Sink& sink) {
         m_fieldCount[i] = p.fieldCount;
         m_row[i] = m_pixels[i] = 0;
         m_bank[i] = 0;
+        for (uint32_t& last : m_last[i]) last = 0;
         if (!p.field) {
             p.coding = Off;
             continue;
@@ -318,6 +349,9 @@ PICTURE_CODE bool Display::run(int lines, int width, Sink& sink) {
         if (!busy) m_line = skipPlain(m_line, lines, width);
         if (m_line >= lines) break;
         busy = false;
+#ifdef STATS
+        slow++;
+#endif
         for (int i = 0; i < 2; i++) {
             const uint32_t row = m_row[i];
             uint32_t& idle = m_idle[i][m_line];
@@ -342,7 +376,12 @@ PICTURE_CODE bool Display::run(int lines, int width, Sink& sink) {
                     nothing = false;
                     continue;
                 }
+                nothing = false;
+                if (code != 0x20 && nothingNew(i, instruction)) continue;
                 busy = true;
+#ifdef STATS
+                codes[code]++;
+#endif
                 if ((code & 0xf8) == 0xd0) {
                     uint32_t& matte = m_matte[code & 7];
                     if (matte != (instruction & 0xffffff)) {
@@ -353,7 +392,6 @@ PICTURE_CODE bool Display::run(int lines, int width, Sink& sink) {
                 } else {
                     execute(i, instruction);
                 }
-                nothing = false;
             }
             if (nothing) idle = row;
         }

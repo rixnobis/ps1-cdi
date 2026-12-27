@@ -194,6 +194,10 @@ bool Renderer::pixelsChanged(const Display& d) const {
     return false;
 }
 
+#ifdef STATS
+void Renderer::now(Part part) { change(part); }
+#endif
+
 void Renderer::end() {
 #ifdef STATS
     change(Part::End);
@@ -242,6 +246,27 @@ void Renderer::end() {
 #endif
 }
 
+// Says "black box saved", four by six pixels a letter, twice as large, on black.
+void Renderer::drawSign() {
+    static const uint64_t c_rows[5] = {0xc846a0cea064aec0, 0xa8a8a0aaa08aa8a0, 0xc8e8c0ca404eaca0, 0xa8a8a0aaa02aa8a0, 0xcea6a0cea0ca4ec0};
+    const auto box = [&](uint32_t color, int x, int y, int width, int height) {
+        uint32_t* const w = reserve(c_cursor, 3);
+        if (!w) return;
+        w[0] = color;
+        w[1] = y << 16 | x;
+        w[2] = height << 16 | width;
+    };
+    box(0x60000000, 20, 14, 126, 18);
+    for (int y = 0; y < 5; y++) {
+        for (int x = 0; x < 64;) {
+            const int first = x;
+            while (x < 64 && (c_rows[y] >> (63 - x) & 1)) x++;
+            if (x > first) box(0x6000ffff, 24 + first * 2, 18 + y * 2, (x - first) * 2, 2);
+            x++;
+        }
+    }
+}
+
 void Renderer::drawCursor() {
     const int parity = m_gpu.getParity();
     if (m_resend) {
@@ -250,6 +275,7 @@ void Renderer::drawCursor() {
         m_keptNodes[parity] = m_node;
     }
     m_lists[parity][c_cursor] = {-1, -1, 0, nullptr};
+    if (sign) drawSign();
     if (!m_hasCursor) return;
     const Display::Cursor& c = m_cursor;
     const uint32_t level = (c.color & 8) ? 255 : 128;

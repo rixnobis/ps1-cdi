@@ -268,13 +268,29 @@ void speed() {
     for (auto& k : t.kinds) k = 0;
 #endif
     ramsyscall_printf("\n  picture %u lines, %u of them waiting, %u rows, %u words in %u pieces, %u runs, %u color tables\n", s_drawing, s_waiting, s_rows, s_words, s_pieces, s_runs, s_colors);
-    static const char* const c_parts[] = {"tables", "moved", "look", "tiles", "unpack", "colors", "wait", "draw", "end"};
+    static const char* const c_parts[] = {"tables", "sweep", "moved", "look", "tiles", "unpack", "colors", "wait", "draw", "end"};
     ramsyscall_printf("  of the picture:");
     for (unsigned i = 0; i < unsigned(video::Part::Count); i++) {
         ramsyscall_printf(" %s %u", c_parts[i], s_parts[i]);
         s_parts[i] = 0;
     }
     ramsyscall_printf("\n");
+    {
+        auto& d = s_system.display();
+        ramsyscall_printf("  tables: %u lines by hand:", d.slow);
+        for (int n = 0; n < 6; n++) {
+            unsigned best = 0;
+            for (unsigned i = 1; i < 256; i++) {
+                if (d.codes[i] > d.codes[best]) best = i;
+            }
+            if (!d.codes[best]) break;
+            ramsyscall_printf(" %02x %u", best, d.codes[best]);
+            d.codes[best] = 0;
+        }
+        for (auto& c : d.codes) c = 0;
+        d.slow = 0;
+        ramsyscall_printf("\n");
+    }
     auto& a = s_sound.stats;
     ramsyscall_printf("  sound %u lines so far, %u sectors, %u gaps, %u dropped\n", a.lines, a.sectors, a.gaps, a.dropped);
     ramsyscall_printf("  disc: %u waits for a buffer so far, %u0 ms", s_system.holds(), s_system.heldTime());
@@ -340,13 +356,26 @@ void MainScene::frame() {
 #endif
     s_sound.field();
     {
-        // Select, L1 and R1 for a second.
+        // Select and L1 for half a second.
         typedef psyqo::AdvancedPad Pad;
-        static int s_held;
+        static uint32_t s_since, s_shown, s_until;
+        static bool s_done;
+        const uint32_t now = scanlines();
         bool all = g_app.m_pad.isPadConnected(Pad::Pad::Pad1a);
-        for (auto b : {Pad::Button::Select, Pad::Button::L1, Pad::Button::R1}) all = all && g_app.m_pad.isButtonPressed(Pad::Pad::Pad1a, b);
-        s_held = all ? s_held + 1 : 0;
-        if (s_held == 60) s_system.blackBox("asked for");
+        for (auto b : {Pad::Button::Select, Pad::Button::L1}) all = all && g_app.m_pad.isButtonPressed(Pad::Pad::Pad1a, b);
+        if (!all) {
+            s_since = now;
+            s_done = false;
+        } else if (!s_done && now - s_since > c_linesPerSecond / 2) {
+            s_done = true;
+            s_system.blackBox("asked for");
+        }
+        if (s_shown != s_system.boxes()) {
+            s_shown = s_system.boxes();
+            s_until = now + c_linesPerSecond * 2;
+            s_renderer.sign = true;
+        }
+        if (s_renderer.sign && int32_t(now - s_until) > 0) s_renderer.sign = false;
     }
     if (!m_done) {
         const uint32_t start = s_fieldStart = scanlines();
@@ -413,6 +442,9 @@ void MainScene::frame() {
         s_renderer.begin();
         s_system.field(s_renderer);
 #ifdef M68K_JIT
+#ifdef STATS
+        s_renderer.now(video::Part::Sweep);
+#endif
         m68k::jit::sweep();
 #endif
         s_renderer.end();
@@ -438,5 +470,17 @@ void MainScene::frame() {
 }
 
 }  // namespace
+
+// Every assert of psyqo ends here first (see -wrap in the Makefile): what led to it goes to the log.
+extern "C" [[noreturn]] void __real__ZN5psyqo6Kernel8Internal5abortEPKcSt15source_location(const char*, std::source_location);
+extern "C" [[noreturn]] void __wrap__ZN5psyqo6Kernel8Internal5abortEPKcSt15source_location(const char* why, std::source_location at) {
+    static bool s_again = false;
+    if (!s_again) {
+        s_again = true;
+        psyqo::Kernel::fastEnterCriticalSection();
+        s_system.blackBox(why);
+    }
+    __real__ZN5psyqo6Kernel8Internal5abortEPKcSt15source_location(why, at);
+}
 
 int main() { return g_app.run(); }

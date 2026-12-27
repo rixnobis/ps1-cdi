@@ -19,8 +19,8 @@ It is early. What works today, checked on a SCPH-1001 if not said otherwise:
 - discs, in PCSX-Redux only so far: the loader starts from the disc, finds the CD-i track and starts the program that
   its label names, and that one can open and read files, change directories, and read raw sectors;
 - reading in real time (`SS_Play`): sectors at the speed of a player, 75 in a second, into the program's buffers by kind and
-  channel, with a signal for each full one, for triggers and for the end. If the next buffer is still full, the disc waits for up to half
-  a second. A player ends the play at once then. `tests/play.s` checks 45 things about it. On the
+  channel, with a signal for each full one, for triggers and for the end. If the next buffer is still full, the disc waits for up to two
+  seconds. A player ends the play at once then. `tests/play.s` checks 45 things about it. On the
   console this ran with the track in memory, from the drive only in PCSX-Redux;
 - the ADPCM sound that a program plays that way or out of its memory (sound maps, `SS_SM` and `SS_SD`), at 37800 and 18900 Hz, with 4 and 8 bits, stereo and mono (`tests/song.s`). The
   sound chip's voices take the same kind of data in another order, so nothing is decoded;
@@ -47,8 +47,8 @@ It is early. What works today, checked on a SCPH-1001 if not said otherwise:
 - three of the examples of [clang-retro/cdi-sdk](https://github.com/clang-retro/cdi-sdk): `hello`, `sysinfo`, and
   `abitest`, which passes its 32 checks.
 
-When something looks wrong, hold Select, L1 and R1 for a second: the loader writes the last hundred or so calls, signals and plays, and
-the settings of both planes, to the debug output, between two lines with "black box" in them. A stop does it too.
+When something looks wrong, hold Select and L1 for half a second: the loader writes the last hundred or so calls, signals and plays, and
+the settings of both planes, to the debug output, between two lines with "black box" in them. A stop does it too, and a play that ends with an error.
 
 How fast the program's own code runs, on a SCPH-1001, over the controller test's start:
 

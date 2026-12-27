@@ -9,7 +9,12 @@ HEADERS = $(wildcard *.hh ../m68k/*.hh ../os/*.hh)
 # Translated code has 32-bit addresses in it. Works without a 32-bit libstdc++.
 CC32 = gcc -m32 -no-pie -nostdinc++ -fno-threadsafe-statics -x c++
 
-all: $(OUT)/vectors $(OUT)/run $(OUT)/jit $(OUT)/runjit $(OUT)/real
+# With little room for translations, so that they have to give way all the time.
+$(OUT)/runtight: run.cpp $(CORE) $(JIT) $(OS) $(HEADERS)
+	@mkdir -p $(OUT)
+	$(CC32) $(CXXFLAGS) -DM68K_JIT -DARENA=14336 -o $@ run.cpp $(CORE) $(JIT) $(OS)
+
+all: $(OUT)/vectors $(OUT)/run $(OUT)/jit $(OUT)/runjit $(OUT)/real $(OUT)/runtight
 
 $(OUT)/vectors: vectors.cpp $(CORE) $(HEADERS)
 	@mkdir -p $(OUT)
@@ -33,5 +38,9 @@ check: all
 	$(OUT)/vectors $(VECTORS)/v1/*.json.bin
 	$(OUT)/jit vectors $(VECTORS)/v1/*.json.bin
 	$(OUT)/jit fuzz 1 20000
+	$(OUT)/runtight ../tests/phases.mod
+	$(OUT)/runtight -p 300 $(OUT)/tight.ppm ../tests/walkcode.mod
+	$(OUT)/run -p 300 $(OUT)/right.ppm ../tests/walkcode.mod
+	cmp $(OUT)/tight.ppm $(OUT)/right.ppm
 
 .PHONY: all check
