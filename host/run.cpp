@@ -113,7 +113,24 @@ struct Picture final : cdi::Display::Sink {
                 if (!cdi::Guest::ok(end[i])) continue;
                 end[i] = cdi::unpackRunsPlain(end[i], unpacked[i][y], c_width, 1, cdi::Guest::low + cdi::Guest::size);
             }
-            for (int x = 0; x < c_width; x++) {
+            // The matte flags and shares, column by column in half pixels.
+            bool flag[2] = {};
+            int share[2] = {d.plane[0].factor, d.plane[1].factor}, command[2] = {0, 4};
+            for (int column = 0; column < c_width * 2; column++) {
+                for (int row = 0; row <= (int)d.twoMattes; row++) {
+                    const int end = d.twoMattes && !row ? 4 : 8;
+                    while (command[row] < end) {
+                        const uint32_t m = d.matte[d.matteSet[y]][command[row]], what = m >> 20 & 15;
+                        if (what == 0) command[row] = 8;
+                        // Those of one pixel all at its left edge.
+                        if (what == 0 || (int)(m & 1022) != column) break;
+                        if (what >= 8) flag[d.twoMattes ? row : m >> 16 & 1] = what % 2;
+                        if (what / 4 % 2) share[what / 2 % 2] = m >> 10 & 63;
+                        command[row]++;
+                    }
+                }
+                if (column % 2) continue;
+                const int x = column / 2;
                 int c[3];
                 const int bright = (d.backdrop & 8) ? 219 : 110;
                 for (int i = 0; i < 3; i++) c[i] = (d.backdrop & (4 >> i)) ? bright : 0;
@@ -121,10 +138,10 @@ struct Picture final : cdi::Display::Sink {
                     const int back = n == 0;
                     const int i = back != d.frontB ? 1 : 0;
                     uint32_t v;
-                    if (!pixel(d, i, y, x, v)) continue;
+                    if (!pixel(d, i, y, x - x % d.plane[i].hold, v) || inMatte(d.plane[i].transparency, flag)) continue;
                     for (int k = 0; k < 3; k++) {
                         int s = (int)((v >> (16 - 8 * k)) & 0xff) - 16;
-                        s = s * d.plane[i].factor / 63;
+                        s = s * share[i] / 63;
                         c[k] = d.mix && !back ? c[k] + s : s;
                     }
                 }
@@ -145,13 +162,57 @@ struct Picture final : cdi::Display::Sink {
             v = c[0] << 16 | c[1] << 8 | c[2];
             return true;
         }
-        uint32_t index = p.runs == 2 ? unpacked[i][y][x] : cdi::Guest::get8(at + x / p.repeat);
-        if (p.coding == cdi::Display::Clut7) index = (index & 127) | (i << 7);
-        v = d.clut[index];
-        const bool key = (((v ^ p.key) & ~p.mask) & 0xfcfcfc) == 0;
-        if (p.transparency == 1 && key) return false;
-        if (p.transparency == 9 && !key) return false;
-        return true;
+        const uint32_t index = p.runs == 2 ? unpacked[i][y][x] : cdi::Guest::get8(at + x / p.repeat);
+        if (p.coding == cdi::Display::Clut4) {
+            // Two pixels, and the picture here has room for one.
+            uint32_t two[2];
+            int seen = 0;
+            for (int k = 0; k < 2; k++) {
+                const uint32_t c = d.clut[(k ? index & 15 : index >> 4) | i << 7];
+                if (!keyHole(p, c)) two[seen++] = c;
+            }
+            if (!seen) return false;
+            v = two[0];
+            if (seen == 2) {
+                v = 0;
+                for (int k = 0; k < 24; k += 8) v |= ((two[0] >> k & 255) + (two[1] >> k & 255)) / 2 << k;
+            }
+            return true;
+        }
+        v = d.clut[p.coding == cdi::Display::Clut7 ? (index & 127) | (i << 7) : index];
+        return !keyHole(p, v);
+    }
+    // The table of V.5.7.3 in the Green Book.
+    static bool keyHole(const cdi::Display::Plane& p, uint32_t color) {
+        const bool key = (((color ^ p.key) & ~p.mask) & 0xfcfcfc) == 0;
+        switch (p.transparency) {
+            case 1:
+            case 5:
+            case 6:
+            case 13:
+            case 14:
+                return key;
+            case 9:
+                return !key;
+        }
+        return false;
+    }
+    static bool inMatte(int how, const bool (&flag)[2]) {
+        switch (how) {
+            case 3:
+            case 5:
+                return flag[0];
+            case 4:
+            case 6:
+                return flag[1];
+            case 11:
+            case 13:
+                return !flag[0];
+            case 12:
+            case 14:
+                return !flag[1];
+        }
+        return false;
     }
     bool save(const char* name, int height) {
         FILE* f = fopen(name, "wb");

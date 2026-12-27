@@ -60,21 +60,63 @@ class Renderer final : public cdi::Display::Sink {
   private:
     void lines(const cdi::Display&, int first, int last) override;
     uint32_t behind(int plane) override { return m_behind[plane]; }
+    bool again(const cdi::Display&) override;
+    bool pixelsChanged(const cdi::Display&) const;
     void copyRows(const cdi::Display&, int plane, int first, int last);
     void unpackRows(const cdi::Display&, int plane, int first, int last);
+    int unchanged(const cdi::Display&, int plane, int first, int last, uint32_t flag, const uint32_t* extra, unsigned hold);
     void skipRows(const cdi::Display&, int plane, int first, int last);
-    uint32_t clut(const cdi::Display&, int plane);
-    void draw(const cdi::Display&, int plane, int first, int last, bool blend);
-    uint32_t* reserve(unsigned words);
+    uint32_t clut(const cdi::Display&, int plane, bool unmasked);
+    bool prepare(const cdi::Display&, int plane, int first, int last);
+    // A plane in a run of lines, and the words for the GPU that stay the same in it.
+    struct Layer {
+        int plane;
+        uint8_t how;  // its transparency
+        unsigned list;
+        uint32_t color, colors;
+        struct {
+            uint32_t texture;
+            int left, right;
+        } half[2];
+    };
+    void draw(const Layer&, int first, int last, int left, int right, int factor);
+    bool canMask(const cdi::Display&, int first, int last, int back, int front) const;
+    void drawMasked(const cdi::Display&, const Layer* layers, int first, int last);
+    // For writing a list quickly: the free room in its last node.
+    struct Pen {
+        uint32_t *at, *end;
+        unsigned list;
+    };
+    bool turn(Pen&);
+    uint32_t* newNode(unsigned list);
+    void endNode(unsigned list, const uint32_t* end);
+    void startLists();
+    uint32_t* reserve(unsigned list, unsigned words);
 
     // A piece of the list for the GPU.
     struct Node {
         uintptr_t head;
         uint32_t words[12];
-        uint32_t count;
+        uint16_t count;
+        int16_t next;  // of the same list
         size_t getActualFragmentSize() const { return count; }
     };
-    static constexpr unsigned c_nodes = 256, c_cluts = 128;
+    static constexpr unsigned c_nodes = 640, c_nodeWords = 12, c_cluts = 128;
+    // What the GPU has to do is sorted into lists, one behind the other, so that it
+    // changes its texture page only a few times: the backdrop, the left and the right
+    // page of the plane in the back, and the same for the one in front. The others are
+    // for drawMasked(): the holes, two for spans with another brightness, two for the
+    // whole plane in front, and the end of the mask.
+    enum { c_backdrop = 0, c_back = 1, c_front = 3, c_holes = 5, c_spans = 6, c_whole = 8, c_unmask = 10, c_lists };
+    struct List {
+        int first, last;      // nodes
+        uint32_t mode;        // the last texture page command
+        uint32_t* rectangle;  // the last one
+    } m_lists[2][c_lists];  // for each frame
+    // Whether the lists of a frame are for tables and pixels that had not changed. Not
+    // after the first such field: what a table sets at the bottom still counts at the top.
+    bool m_settled[2] = {false, false};
+    bool m_same, m_resend, m_started;
     psyqo::GPU& m_gpu;
     Node m_buffers[2][c_nodes];
     unsigned m_node, m_clut[2];
@@ -86,6 +128,14 @@ class Renderer final : public cdi::Display::Sink {
     // with bit 30, and the start values in m_end.
     uint32_t m_shown[2][c_height];
     uint32_t m_end[2][c_height];  // where a group ends, in its first row
+    // The row of the texture that a line is drawn from. Every line takes the next free
+    // one, or the one of the line above if that shows the same pixels: coarse
+    // pictures repeat their lines this way.
+    uint8_t m_row[2][c_height];
+    int m_rowsUsed[2];
+    bool m_repeats;  // in the current run of lines
+    bool repeated(const cdi::Display&, int plane, int first, int y);
+    uint16_t m_hold[2][c_height];  // the pixel hold and repeat factors
     uint32_t m_behind[2];
 
     // Groups of rows on their way to video memory. They go there in the
@@ -94,14 +144,16 @@ class Renderer final : public cdi::Display::Sink {
     struct Group {
         int16_t plane, y, rows;
         bool direct;
+        volatile bool busy;  // being filled, or waiting, or on its way
     } m_groups[c_groups];
+    int8_t m_open[2] = {-1, -1};  // the ones that are being filled
+    uint8_t m_queue[c_groups];
     bool m_right = false;  // the right half of a direct one is on its way
     volatile unsigned m_in, m_out;  // counts groups, all of them since the start
     volatile bool m_sending;
-    int m_pending;  // rows in the group that is not full yet
-    uint32_t* room();
+    uint32_t* room(int plane, int y, int rows, bool direct);
+    void close(int plane);
     void decodeRows(const cdi::Display&, int plane, int first, int last);
-    void upload(int plane, int next, bool direct = false);
     void send();
     void start();
     void drain();

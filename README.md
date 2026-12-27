@@ -20,9 +20,9 @@ It is early. What works today, checked on a SCPH-1001 if not said otherwise:
   its label names, and that one can open and read files, change directories, and read raw sectors;
 - memory, time, sleep, the terminal (text on the screen and on the debug output), and files in `/nvr`, which are kept
   in memory and lost at power-off;
-- pictures made with the display control calls (`SS_DC`): both planes, 7 and 8 bits per pixel, the colors, color keys,
-  mixing, line control tables, and the `line_event` event;
-- run-length pictures with 7 bits per pixel, unpacked again whenever they change;
+- pictures made with the display control calls (`SS_DC`): both planes, 4, 7 and 8 bits per pixel, the colors, color keys,
+  mixing, mattes, pixel hold and repeat, line control tables, and the `line_event` event;
+- run-length pictures with 3 and 7 bits per pixel, unpacked again whenever they change;
 - DYUV pictures (`tests/aurora.s`), at any brightness;
 - controllers as the player's pointing devices, one for each port;
 - the [controller test](https://github.com/TwBurn/cdi-debugcontrol) by TwBurn, at the full 60 fields per second;
@@ -51,7 +51,14 @@ much more would fit. A picture with longer runs is much quicker, about three tim
 *`tests/aurora.s`, a DYUV picture that stays packed in memory. Unpacking its 240 lines takes the console 54 milliseconds,
 so this is for pictures that stay for a while.*
 
-Not there yet: run-length with 3 bits per pixel, RGB and 4-bit pictures, mattes, mosaics, the drawing calls
+![Two pictures mixed, with a round matte in each](docs/mattes-scph1001.png)
+
+*From `tests/scenes.s`: the lights in one plane and the fox in the other, mixed, with a matte for each of them.*
+
+Double resolution pictures have 768 pixels in a line and the screen here 384, so it shows the mean of two. The colors of a
+picture are cut off at 16 and 235 before the brightness and the mixing, on a player maybe after it.
+
+Not there yet: RGB pictures, the drawing calls
 (`SS_DM`, `SS_DR`), the graphics cursor, sound, real-time reading and CD audio, signals, trap handler modules, and the timing of
 the player's CPU. No commercial title runs, and none may ever.
 
@@ -94,7 +101,7 @@ ps1-cdi/host/out/run -v ps1-cdi/tests/hello.mod
   what it can't do: divisions, decimal arithmetic, `ADDX` and `SUBX`, `ROXL` and `ROXR`, and some rare ones.
 - `os/`: modules, memory, paths and system calls.
 - `ps1/`: the PlayStation program.
-- `tests/`: program modules with their sources: `hello`, `fox`, `aurora`, and `files`, which checks 29 things about reading from a disc
+- `tests/`: program modules with their sources: `hello`, `fox`, `aurora`, `iris`, `scenes`, and `files`, which checks 29 things about reading from a disc
   that `files.py` makes for it. And `runlength`, which checks and measures the run-length code on the console.
 - `host/`: the PC program, and `vectors`, which runs the user-mode half of
   [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000): 158659 instructions, and all of them end with the

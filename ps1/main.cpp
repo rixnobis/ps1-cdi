@@ -58,7 +58,8 @@ namespace {
 #ifdef TRACK
 alignas(16) uint8_t s_guest[0x100000];
 #else
-alignas(16) uint8_t s_guest[0x158000];
+// More than the megabyte of a player, whose system takes some of it.
+alignas(16) uint8_t s_guest[0x128000];
 #endif
 
 class App final : public psyqo::Application {

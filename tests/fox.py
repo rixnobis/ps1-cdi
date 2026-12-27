@@ -19,7 +19,7 @@ HOLE = 127
 KEY = (255, 0, 255)
 
 
-def draw(stage):  # 0: the sky, 1: all of it
+def draw(stage, width=W):  # 0: the sky, 1: all of it
     w, h = W * S, H * S
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     top, mid, low = (np.array(c) for c in ((8, 10, 38), (44, 34, 104), (226, 120, 96)))
@@ -31,7 +31,7 @@ def draw(stage):  # 0: the sky, 1: all of it
     glow = np.exp(-np.clip(d - r, 0, None) / (38 * S))[..., None] * 0.55
     img = Image.fromarray(np.clip(sky * (1 - glow) + np.array([190, 190, 230]) * glow, 0, 255).astype(np.uint8))
     if stage == 0:
-        return img.resize((W, H), Image.LANCZOS)
+        return img.resize((width, H), Image.LANCZOS)
 
     # The moon.
     light = np.clip(1 - ((xx - cx + r * 0.35) ** 2 + (yy - cy + r * 0.35) ** 2) / (3.4 * r * r), 0, 1)[..., None]
@@ -94,10 +94,10 @@ def draw(stage):  # 0: the sky, 1: all of it
         disc(s * 21 - 2, -6, 1.6, 1.8, (255, 255, 255))
     disc(0, 33, 6, 4.5, (26, 20, 40))
     disc(-1.6, 31.6, 1.5, 1, (170, 160, 180))
-    return img.resize((W, H), Image.LANCZOS)
+    return img.resize((width, H), Image.LANCZOS)
 
 
-def pack(line):
+def pack(line, W=W):
     out, x = bytearray(), 0
     while True:
         n = x + 1
@@ -111,39 +111,44 @@ def pack(line):
         x = n
 
 
-image = draw(1)
-# Fewer than there could be: that makes the runs longer.
-small = image.quantize(95, Image.Quantize.MEDIANCUT, kmeans=3, dither=Image.Dither.NONE)
-pixels = np.array(small)
-colors = (small.getpalette() + [0] * 384)[:127 * 3] + list(KEY)
+def main():
+    image = draw(1)
+    # Fewer than there could be: that makes the runs longer.
+    small = image.quantize(95, Image.Quantize.MEDIANCUT, kmeans=3, dither=Image.Dither.NONE)
+    pixels = np.array(small)
+    colors = (small.getpalette() + [0] * 384)[:127 * 3] + list(KEY)
 
-# The stars are holes in the picture, so they get the color of the backdrop.
-free = np.abs(np.asarray(image).astype(int) - np.asarray(draw(0))).max(2) < 3
-rnd = random.Random(7)
-stars = 0
-while stars < 110:
-    x, y, big = rnd.randrange(2, W - 3), rnd.randrange(2, int(H * .7)), rnd.random() < .2
-    if not free[y - 2:y + 3, x - 2:x + 3].all():
-        continue
-    pixels[y, x] = HOLE
-    if big:
-        pixels[y, x - 1:x + 2] = pixels[y - 1:y + 2, x] = HOLE
-    stars += 1
-pixels[:, W - 1] = pixels[:, W - 2]
+    # The stars are holes in the picture, so they get the color of the backdrop.
+    free = np.abs(np.asarray(image).astype(int) - np.asarray(draw(0))).max(2) < 3
+    rnd = random.Random(7)
+    stars = 0
+    while stars < 110:
+        x, y, big = rnd.randrange(2, W - 3), rnd.randrange(2, int(H * .7)), rnd.random() < .2
+        if not free[y - 2:y + 3, x - 2:x + 3].all():
+            continue
+        pixels[y, x] = HOLE
+        if big:
+            pixels[y, x - 1:x + 2] = pixels[y - 1:y + 2, x] = HOLE
+        stars += 1
+    pixels[:, W - 1] = pixels[:, W - 2]
 
-lines = [pack([int(v) for v in line]) for line in pixels]
-starts = [0]
-for line in lines:
-    starts.append(starts[-1] + len(line))
-where = sys.argv[1] + '/fox.'
-open(where + 'rl7', 'wb').write(b''.join(lines))
-open(where + 'top', 'wb').write(struct.pack('>41I', *starts[:41]))
-with open(where + 'pal', 'wb') as f:
-    for i in range(128):
-        if i % 64 == 0:
-            f.write(struct.pack('>I', 0xC3000000 | i // 64))
-        # 0 to 255 becomes 16 to 235.
-        r, g, b = (16 + (v * 219 + 127) // 255 for v in colors[i * 3:i * 3 + 3])
-        f.write(struct.pack('>I', (0x80 | i % 64) << 24 | r << 16 | g << 8 | b))
-Image.fromarray(np.array(colors, np.uint8).reshape(128, 3)[pixels]).save(where + 'png')
-print(f'{starts[-1]} bytes for {W}x{H}, the longest line has {max(map(len, lines))}')
+    lines = [pack([int(v) for v in line]) for line in pixels]
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+    where = sys.argv[1] + '/fox.'
+    open(where + 'rl7', 'wb').write(b''.join(lines))
+    open(where + 'top', 'wb').write(struct.pack('>41I', *starts[:41]))
+    with open(where + 'pal', 'wb') as f:
+        for i in range(128):
+            if i % 64 == 0:
+                f.write(struct.pack('>I', 0xC3000000 | i // 64))
+            # 0 to 255 becomes 16 to 235.
+            r, g, b = (16 + (v * 219 + 127) // 255 for v in colors[i * 3:i * 3 + 3])
+            f.write(struct.pack('>I', (0x80 | i % 64) << 24 | r << 16 | g << 8 | b))
+    Image.fromarray(np.array(colors, np.uint8).reshape(128, 3)[pixels]).save(where + 'png')
+    print(f'{starts[-1]} bytes for {W}x{H}, the longest line has {max(map(len, lines))}')
+
+
+if __name__ == '__main__':
+    main()

@@ -95,8 +95,8 @@ def cdi_track(files, app, volume, messages):
         assert all(parts), name
         for i in range(1, len(parts)):
             tree.setdefault(parts[:i], {})
-            tree[parts[:i - 1]].setdefault(parts[i - 1], None)
-        assert parts not in tree and tree[parts[:-1]].get(parts[-1]) is None, name + ' is there twice'
+            assert tree[parts[:i - 1]].setdefault(parts[i - 1], None) is None, name + ' is in a file'
+        assert parts[-1] not in tree[parts[:-1]], name + ' is there twice'
         tree[parts[:-1]][parts[-1]] = data
 
     # Breadth first, by the number of the parent, then by name.
