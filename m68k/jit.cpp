@@ -885,9 +885,9 @@ void Translator::load(Reg to, const Place& w, int size, bool extend) {
 void Translator::markWritten(const Place& w) {
     if (w.d) {
         emit(addiu(rTmp, w.r, w.d));
-        emit(srl(rTmp, rTmp, 9));
+        emit(srl(rTmp, rTmp, GuestBus::c_blockShift));
     } else {
-        intoHole(srl(rTmp, w.r, 9));
+        intoHole(srl(rTmp, w.r, GuestBus::c_blockShift));
     }
     emit(addu(rTmp, rTmp, rWritten));
     emit(sb(rWritten, -1, rTmp), 2);

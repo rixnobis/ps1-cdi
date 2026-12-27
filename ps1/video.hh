@@ -25,10 +25,10 @@ SOFTWARE.
 */
 
 // Draws the two image planes of a CD-i picture with the GPU. Each plane is an
-// 8 bits per pixel texture with one row for each line of the screen. A row is
-// copied again when the program wrote to its memory, or when the line shows
-// another part of memory than before. Run-length lines are unpacked for that,
-// in groups of up to eight.
+// 8 bits per pixel texture with one row for each line of the screen. What the program
+// wrote to is copied again. A row is a ring of 512 pixels, and the rows are a ring of 256,
+// so when a line shows another part of memory than before, only what has come into sight is
+// copied. Run-length lines are unpacked instead, in groups of up to eight.
 
 #pragma once
 
@@ -42,7 +42,9 @@ namespace video {
 constexpr int c_width = 384, c_height = 240;
 
 struct Stats {
-    uint32_t rows, runs;
+    uint32_t rows, words, runs, pieces;
+    uint32_t copying;
+    uint32_t waiting;    // scanlines, mostly for the GPU to be done with the frame before
     uint32_t unpacking;  // scanlines, only with STATS
 };
 
@@ -53,9 +55,11 @@ class Renderer final : public cdi::Display::Sink {
     void begin();
     void end();
     Stats stats;
-    // Rows of 192 halfwords. A row of 15 bits per pixel takes two of them, and
-    // goes to two places.
+    // Room for rows of 192 halfwords, or more that are narrower. A row of 15 bits per pixel
+    // takes two of them, and goes to two places.
     static constexpr int c_groups = 4, c_groupRows = 24, c_directRows = c_groupRows / 2;
+    static constexpr int c_groupWords = c_groupRows * c_width / 4;
+    static constexpr int c_rows = 256, c_ring = 512, c_tile = 32;  // of the texture of a plane
 
   private:
     void lines(const cdi::Display&, int first, int last) override;
@@ -63,8 +67,11 @@ class Renderer final : public cdi::Display::Sink {
     bool again(const cdi::Display&) override;
     bool pixelsChanged(const cdi::Display&) const;
     void copyRows(const cdi::Display&, int plane, int first, int last);
+    void copyCoarseRows(const cdi::Display&, int plane, int first, int last);
+    void copyRun(int plane, int row, const uint32_t* starts, int rows, int offset, int x, int width);
+    void findBase(int plane, uint32_t start);
     void unpackRows(const cdi::Display&, int plane, int first, int last);
-    int unchanged(const cdi::Display&, int plane, int first, int last, uint32_t flag, const uint32_t* extra, unsigned hold);
+    int unchanged(const cdi::Display&, int plane, int first, int last);
     void skipRows(const cdi::Display&, int plane, int first, int last);
     uint32_t clut(const cdi::Display&, int plane, bool unmasked);
     bool prepare(const cdi::Display&, int plane, int first, int last);
@@ -74,10 +81,8 @@ class Renderer final : public cdi::Display::Sink {
         uint8_t how;  // its transparency
         unsigned list;
         uint32_t color, colors;
-        struct {
-            uint32_t texture;
-            int left, right;
-        } half[2];
+        uint32_t texture[2];
+        unsigned width;  // of the part in the first one
     };
     void draw(const Layer&, int first, int last, int left, int right, int factor);
     bool canMask(const cdi::Display&, int first, int last, int back, int front) const;
@@ -126,23 +131,28 @@ class Renderer final : public cdi::Display::Sink {
     // lines the one of their group, with the size of the group in the first
     // row and the distance from that one in the others; for a DYUV line its address
     // with bit 30, and the start values in m_end.
-    uint32_t m_shown[2][c_height];
-    uint32_t m_end[2][c_height];  // where a group ends, in its first row
+    uint32_t m_shown[2][c_rows];
+    uint32_t m_end[2][c_rows];  // where a group ends, in its first row
+    uint16_t m_column[2][c_rows];  // where in the ring a plain line begins, 0 for others
     // The row of the texture that a line is drawn from. Every line takes the next free
     // one, or the one of the line above if that shows the same pixels: coarse
     // pictures repeat their lines this way.
     uint8_t m_row[2][c_height];
-    int m_rowsUsed[2];
-    bool m_repeats;  // in the current run of lines
+    uint8_t m_nextRow[2];
+    // The first row that a field uses. It moves when the picture moves up or down.
+    uint8_t m_base[2] = {0, 0};
+    bool m_used[2] = {false, false}, m_forgotten[2] = {false, false};
+    // In the current run of lines: rows that don't follow each other, or begin elsewhere.
+    bool m_repeats;
     bool repeated(const cdi::Display&, int plane, int first, int y);
-    uint16_t m_hold[2][c_height];  // the pixel hold and repeat factors
+    uint16_t m_hold[2][c_rows];  // the pixel hold and repeat factors
     uint32_t m_behind[2];
 
     // Groups of rows on their way to video memory. They go there in the
     // background, as soon as the GPU is done with the frame before. Every
     // transfer takes about two scanlines more than its pixels do.
     struct Group {
-        int16_t plane, y, rows;
+        int16_t plane, y, rows, x, width;
         bool direct;
         volatile bool busy;  // being filled, or waiting, or on its way
     } m_groups[c_groups];
@@ -151,7 +161,13 @@ class Renderer final : public cdi::Display::Sink {
     bool m_right = false;  // the right half of a direct one is on its way
     volatile unsigned m_in, m_out;  // counts groups, all of them since the start
     volatile bool m_sending;
-    uint32_t* room(int plane, int y, int rows, bool direct);
+    // Smaller pieces go to video memory in the list for the GPU, right before the picture is
+    // drawn: no waiting for the frame before, and no interrupt for each of them. They take
+    // the room of m_buffers from its end, down to where this many nodes are left for drawing.
+    static constexpr unsigned c_keptNodes = 160;
+    unsigned m_nodeLimit;
+    uint32_t *m_pieceTop, *m_firstPiece, *m_lastPiece;
+    uint32_t* room(int plane, int y, int rows, bool direct, int x = 0, int width = c_width);
     void close(int plane);
     void decodeRows(const cdi::Display&, int plane, int first, int last);
     void send();

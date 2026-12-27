@@ -115,51 +115,67 @@ void Display::execute(int path, uint32_t instruction) {
     }
 }
 
-// Goes on as long as the rows of the LCT do nothing and didn't do anything last
-// time. That's most of them, so this keeps everything in registers. Returns the
-// first line that is still to be done.
-PICTURE_CODE int Display::skipIdle(int line, int lines, int width) {
-    uint32_t row0 = m_row[0], row1 = m_row[1], at0 = m_pixels[0], at1 = m_pixels[1];
-    if ((at0 == c_behind && plane[0].runs != 2) || (at1 == c_behind && plane[1].runs != 2)) return line;
-    const uint32_t step0 = at0 && plane[0].runs != 2 ? width / plane[0].repeat : 0;
-    const uint32_t step1 = at1 && plane[1].runs != 2 ? width / plane[1].repeat : 0;
-    const uint32_t *idle0 = m_idle[0] + line, *idle1 = m_idle[1] + line;
-    uint32_t *start0 = start[0] + line, *start1 = start[1] + line;
-    // Nobody wrote to the rows below these addresses.
-    uint32_t clean0 = 0, clean1 = 0;
-    auto quiet = [](uint32_t row, uint32_t idle, uint32_t& clean) {
-        if (row != idle) return false;
-        if (!row || row < clean) return true;
-        clean = ((row + 31) | 511) - 30;
-        // From two bytes earlier, as translated code marks a long only where it starts.
-        return !Guest::written[((row - 2) >> 9) & 4095] && !Guest::written[((row + 31) >> 9) & 4095];
-    };
-    const bool behind0 = at0 && plane[0].runs == 2, behind1 = at1 && plane[1].runs == 2;
-    for (; line < lines && quiet(row0, *idle0, clean0) && quiet(row1, *idle1, clean1); line++) {
-        idle0++;
-        idle1++;
-        matteSet[line] = m_set;
-        // m_rows still has the other ones, from when they were not idle.
-        if (row0) {
-            row0 += 32;
+// Goes on in one of the two tables as long as its rows do nothing, or only have the address of
+// a line. That's most of them, so this keeps everything in registers. Returns the first line
+// with something else, and leaves m_row and m_pixels as they were.
+PICTURE_CODE int Display::walkPlain(int path, int line, int lines, int width) {
+    const Plane& p = plane[path];
+    uint32_t row = m_row[path], at = m_pixels[path];
+    uint32_t *idle = m_idle[path] + line, *start = this->start[path] + line, *rows = m_rows[path] + line;
+    uint32_t* const end = this->start[path] + lines;
+    const bool behind = p.runs == 2;
+    if (at == c_behind && !behind) return line;
+    const uint32_t step = p.repeat == 1 ? width : width / p.repeat;
+    if (row && (!Guest::ok(row) || !Guest::ok(row + (lines - line) * 32 - 1))) return line;
+    uint32_t clean = 0;  // nobody wrote to the rows below this address
+    for (; start < end; start++) {
+        if (row) {
+            if (row == *idle && row >= clean && !Guest::block(row - 2) && !Guest::block(row + 31)) {
+                clean = ((row + 31) | (Guest::c_blockSize - 1)) - 30;
+            }
+            if (row != *idle || row >= clean) {
+                // Whole words, as they are in memory.
+                constexpr uint32_t c_nop = 0x1000;
+                const Native* const cell = reinterpret_cast<const Native*>(Guest::host(row));
+                const uint32_t first = cell[0];
+                uint32_t others = (cell[1] ^ c_nop) | (cell[2] ^ c_nop) | (cell[3] ^ c_nop);
+                others |= (cell[4] ^ c_nop) | (cell[5] ^ c_nop) | (cell[6] ^ c_nop) | (cell[7] ^ c_nop);
+                if (others) break;
+                if (first == c_nop) {
+                    *idle = row;
+                } else if ((first & 0xff00) == 0x4000) {
+                    at = (first & 0xff) << 16 | first >> 16;
+                    *idle = 0;
+                } else {
+                    break;
+                }
+            }
+            *rows = row;
+            row += 32;
         } else {
-            m_rows[0][line] = 0;
+            *idle = *rows = 0;
         }
-        if (row1) {
-            row1 += 32;
-        } else {
-            m_rows[1][line] = 0;
-        }
-        *start0++ = at0;
-        *start1++ = at1;
-        at0 = behind0 ? c_behind : at0 + step0;
-        at1 = behind1 ? c_behind : at1 + step1;
+        idle++;
+        rows++;
+        *start = at;
+        if (at) at = behind ? c_behind : at + step;
     }
-    m_row[0] = row0;
-    m_row[1] = row1;
-    m_pixels[0] = at0;
-    m_pixels[1] = at1;
-    return line;
+    return start - this->start[path];
+}
+
+// The same for both. Returns the first line that is still to be done.
+int Display::skipPlain(int line, int lines, int width) {
+    const int a = walkPlain(0, line, lines, width), end = walkPlain(1, line, a, width);
+    if (end == line) return line;
+    // One line back, and from there on as the walk does.
+    for (int i = 0; i < 2; i++) {
+        const uint32_t row = m_rows[i][end - 1], at = start[i][end - 1];
+        const Plane& p = plane[i];
+        m_row[i] = row ? row + 32 : 0;
+        m_pixels[i] = !at ? 0 : p.runs == 2 ? c_behind : at + (p.repeat == 1 ? width : width / p.repeat);
+    }
+    for (int y = line; y < end; y++) matteSet[y] = m_set;
+    return end;
 }
 
 PICTURE_CODE void Display::newSet() {
@@ -238,13 +254,7 @@ PICTURE_CODE int Display::parts(uint16_t set, Part* out, int width) const {
 
 // Whether nobody wrote to the tables since the last field, and they are the same ones.
 bool Display::same(int lines) const {
-    // From two bytes earlier, as translated code marks a long only where it starts.
-    auto clean = [](uint32_t from, uint32_t to) {
-        for (uint32_t block = (from - 2) >> 9; block <= (to - 1) >> 9; block++) {
-            if (Guest::written[block & 4095]) return false;
-        }
-        return true;
-    };
+    auto clean = [](uint32_t from, uint32_t to) { return !Guest::changed(from, to); };
     if (lines != m_lines) return false;
     for (int i = 0; i < 2; i++) {
         const Plane& p = plane[i];
@@ -305,7 +315,7 @@ PICTURE_CODE bool Display::run(int lines, int width, Sink& sink) {
     }
     bool busy = false;  // the line above had something to do, so this one may too
     while (true) {
-        if (!busy) m_line = skipIdle(m_line, lines, width);
+        if (!busy) m_line = skipPlain(m_line, lines, width);
         if (m_line >= lines) break;
         busy = false;
         for (int i = 0; i < 2; i++) {
@@ -325,12 +335,15 @@ PICTURE_CODE bool Display::run(int lines, int width, Sink& sink) {
             for (const Native* end = cell + 8; cell < end; cell++) {
                 const uint32_t v = *cell;
                 if ((v & 0xffff) == 0x1000) continue;
-                busy = true;
                 const uint32_t instruction = v << 16 | v >> 16, code = instruction >> 24;
                 // These two can be in every line, the others are rare.
                 if (code == 0x40) {
                     m_pixels[i] = instruction & 0xffffff;
-                } else if ((code & 0xf8) == 0xd0) {
+                    nothing = false;
+                    continue;
+                }
+                busy = true;
+                if ((code & 0xf8) == 0xd0) {
                     uint32_t& matte = m_matte[code & 7];
                     if (matte != (instruction & 0xffffff)) {
                         matte = instruction & 0xffffff;

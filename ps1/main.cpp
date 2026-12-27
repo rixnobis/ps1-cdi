@@ -61,7 +61,7 @@ namespace {
 #define GUEST 0x100000
 #else
 // More than the megabyte of a player, whose system takes some of it.
-#define GUEST 0x128000
+#define GUEST 0x120000
 #endif
 #endif
 alignas(16) uint8_t s_guest[GUEST];
@@ -239,7 +239,7 @@ bool mayTranslate() {
 #endif
 #ifdef STATS
 uint32_t s_busy;  // scanlines spent in the program and its system calls
-uint32_t s_drawing, s_unpacking, s_took, s_most, s_fields, s_instructions, s_rows, s_runs;
+uint32_t s_drawing, s_waiting, s_copying, s_unpacking, s_took, s_most, s_fields, s_instructions, s_rows, s_words, s_pieces, s_runs;
 
 // Every two seconds, what the time went to. All times are scanlines.
 void speed() {
@@ -265,10 +265,10 @@ void speed() {
     }
     for (auto& k : t.kinds) k = 0;
 #endif
-    ramsyscall_printf("\n  picture %u lines, %u of them unpacking, %u rows, %u runs\n", s_drawing, s_unpacking, s_rows, s_runs);
+    ramsyscall_printf("\n  picture %u lines, %u of them waiting, %u copying, %u unpacking, %u rows, %u words in %u pieces, %u runs\n", s_drawing, s_waiting, s_copying, s_unpacking, s_rows, s_words, s_pieces, s_runs);
     auto& a = s_sound.stats;
     ramsyscall_printf("  sound %u lines so far, %u sectors, %u gaps, %u dropped\n", a.lines, a.sectors, a.gaps, a.dropped);
-    s_frames = s_fields = s_busy = s_drawing = s_unpacking = s_most = s_instructions = s_rows = s_runs = 0;
+    s_frames = s_fields = s_busy = s_drawing = s_waiting = s_copying = s_unpacking = s_most = s_instructions = s_rows = s_words = s_pieces = s_runs = 0;
     s_start = now;
     s_calls = calls;
 }
@@ -383,12 +383,18 @@ void MainScene::frame() {
         s_renderer.begin();
         s_system.field(s_renderer);
         s_renderer.end();
-        s_drew = scanlines() - began;
+        const uint32_t drew = scanlines() - began;
+        // The program can have the time of the waiting in the next field.
+        s_drew = drew - s_renderer.stats.waiting;
 #ifdef STATS
-        s_drawing += s_drew;
-        if (s_took + s_drew > s_most) s_most = s_took + s_drew;
+        s_drawing += drew;
+        s_waiting += s_renderer.stats.waiting;
+        s_copying += s_renderer.stats.copying;
+        if (s_took + drew > s_most) s_most = s_took + drew;
         s_unpacking += s_renderer.stats.unpacking;
         s_rows += s_renderer.stats.rows;
+        s_words += s_renderer.stats.words;
+        s_pieces += s_renderer.stats.pieces;
         s_runs += s_renderer.stats.runs;
         speed();
 #endif

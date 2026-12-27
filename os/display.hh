@@ -116,7 +116,8 @@ struct Display {
     void flush();
     void newSet();
     bool same(int lines) const;
-    int skipIdle(int line, int lines, int width);
+    int skipPlain(int line, int lines, int width);
+    int walkPlain(int path, int line, int lines, int width);
     template <typename T>
     bool set(T& where, uint32_t value) {
         if (where == value) return false;

@@ -333,7 +333,7 @@ System::Status System::step(int32_t& instructions) {
         }
         if (m_cpu.trap != 0) {
             Line<64> line;
-            line.text("trap #").dec(m_cpu.trap).text(" has no handler");
+            line.text("trap #").dec(m_cpu.trap).text(" has no handler, function ").hex(Guest::get16(m_cpu.pc), 4);
             stop(line.c_str());
             return Status::Stopped;
         }

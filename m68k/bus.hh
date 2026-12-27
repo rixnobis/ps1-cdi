@@ -42,10 +42,20 @@ struct GuestBus {
     static constexpr uint8_t* base = nullptr;
 #endif
     static uint32_t low, size;
-    // Which parts of memory were written to, 512 bytes each. The picture is
+    // Which parts of memory were written to, 64 bytes each. The picture is
     // copied to video memory by it.
-    static uint8_t written[4096];
-    static void mark(uint32_t a) { written[(a >> 9) & 4095] = 1; }
+    static constexpr unsigned c_blockShift = 6, c_blockSize = 1 << c_blockShift, c_blocks = 0x200000 >> c_blockShift;
+    static uint8_t written[c_blocks];
+    static uint8_t& block(uint32_t a) { return written[(a >> c_blockShift) & (c_blocks - 1)]; }
+    static void mark(uint32_t a) { block(a) = 1; }
+    // Whether something in [from, to) was. Looks two bytes further back, as
+    // translated code marks a long only where it starts.
+    static bool changed(uint32_t from, uint32_t to) {
+        for (uint32_t b = (from - 2) >> c_blockShift; b <= (to - 1) >> c_blockShift; b++) {
+            if (written[b & (c_blocks - 1)]) return true;
+        }
+        return false;
+    }
 
     static bool ok(uint32_t address) { return address - low < size; }
     static uint8_t* host(uint32_t address) { return base + address; }

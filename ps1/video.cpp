@@ -41,14 +41,14 @@ using cdi::Display;
 namespace {
 
 // Video memory: the two frames are on the left, 384 by 240 at 0 and 256.
-constexpr int c_textureX = 384;  // 192 columns for each plane, rows 0 to 239
-// A line with 15 bits per pixel has its left half in the place of an 8-bit one,
-// and its right half here, for plane B 256 rows further down.
-constexpr int c_rightX = 768;
-constexpr int c_clutX = 384;     // 256 columns for each plane, rows 256 to 511
+constexpr int c_textureX[2] = {384, 768};  // 256 columns for each plane, rows 0 to 255
+// A line with 15 bits per pixel has its left half in the place of an 8-bit one, and its
+// right half here, for plane B 256 rows further down.
+constexpr int c_rightX[2] = {576, 768};
+constexpr int c_clutX = 384;  // 256 columns for plane A and 128 for plane B, rows 256 to 511
 
 // With a word in front that nobody needs, see decodeRows().
-alignas(4) uint32_t s_rows[Renderer::c_groups][Renderer::c_groupRows][c_width / 4];
+alignas(4) uint32_t s_rows[Renderer::c_groups][Renderer::c_groupWords];
 alignas(4) uint16_t s_clut[256];
 
 // A level of a CD-i color, which goes from 16 to 235, as five bits.
@@ -85,7 +85,7 @@ PICTURE_CODE uint32_t* Renderer::reserve(unsigned list, unsigned words) {
     List& l = m_lists[m_gpu.getParity()][list];
     Node* const nodes = m_buffers[m_gpu.getParity()];
     if (l.last < 0 || nodes[l.last].count + words > c_nodeWords) {
-        if (m_node == c_nodes) return nullptr;
+        if (m_node == m_nodeLimit) return nullptr;
         if (l.last < 0) {
             l.first = m_node;
         } else {
@@ -102,6 +102,9 @@ PICTURE_CODE uint32_t* Renderer::reserve(unsigned list, unsigned words) {
 }
 
 void Renderer::begin() {
+    m_nodeLimit = c_nodes;
+    m_pieceTop = reinterpret_cast<uint32_t*>(m_buffers[m_gpu.getParity()] + c_nodes);
+    m_firstPiece = m_lastPiece = nullptr;
     stats = {};
     m_same = m_resend = false;
     m_clut[0] = m_clut[1] = 0;
@@ -112,7 +115,10 @@ void Renderer::begin() {
 void Renderer::startLists() {
     m_started = true;
     m_node = 0;
-    m_rowsUsed[0] = m_rowsUsed[1] = 0;
+    for (int i = 0; i < 2; i++) {
+        m_nextRow[i] = m_base[i];
+        m_used[i] = false;
+    }
     for (auto& l : m_lists[m_gpu.getParity()]) l = {-1, -1, 0, nullptr};
     // psyqo clips to its own 368 columns.
     // The list is drawn after the next flip, into the other frame.
@@ -131,7 +137,6 @@ bool Renderer::again(const Display& d) {
 }
 
 bool Renderer::pixelsChanged(const Display& d) const {
-    uint32_t seen = 0;  // the last block that was looked at
     for (int plane = 0; plane < 2; plane++) {
         for (int y = 0; y < c_height; y++) {
             const uint32_t start = d.start[plane][y];
@@ -147,10 +152,7 @@ bool Renderer::pixelsChanged(const Display& d) const {
             } else if (start == Display::c_behind) {
                 continue;
             }
-            for (uint32_t block = (from - 2) >> 9; block <= (to - 1) >> 9; block++) {
-                if (block != seen && Guest::written[block & 4095]) return true;
-                seen = block;
-            }
+            if (Guest::changed(from, to)) return true;
         }
     }
     return false;
@@ -159,6 +161,15 @@ bool Renderer::pixelsChanged(const Display& d) const {
 void Renderer::end() {
     drain();
     if (!m_started && !m_resend) startLists();
+    // Nobody looks at what is written to the lines in the other rows from here on.
+    for (int i = 0; i < 2; i++) {
+        if (m_used[i]) {
+            for (uint8_t row = m_nextRow[i]; row != m_base[i]; row++) m_shown[i][row] = 0;
+        } else if (!m_forgotten[i]) {
+            for (auto& shown : m_shown[i]) shown = 0;
+        }
+        m_forgotten[i] = !m_used[i];
+    }
     if (m_same) {
         m_settled[m_gpu.getParity()] = true;
     } else {
@@ -167,11 +178,14 @@ void Renderer::end() {
     Node* const nodes = m_buffers[m_gpu.getParity()];
     // All linked here in one go, which is much quicker than one by one.
     Node *head = nullptr, *tail = nullptr;
+    if (m_firstPiece) head = reinterpret_cast<Node*>(m_firstPiece);
     for (const auto& l : m_lists[m_gpu.getParity()]) {
         for (int n = l.first; n >= 0; n = nodes[n].next) {
             Node* const node = nodes + n;
             if (tail) {
                 tail->head = tail->count << 24 | (reinterpret_cast<uintptr_t>(node) & 0xffffff);
+            } else if (head) {
+                *m_lastPiece = (*m_lastPiece & 0xff000000) | (reinterpret_cast<uintptr_t>(node) & 0xffffff);
             } else {
                 head = node;
             }
@@ -179,37 +193,52 @@ void Renderer::end() {
         }
     }
     m_gpu.chain(head, tail);
-    uint32_t* w = reinterpret_cast<uint32_t*>(Guest::written);
-    for (unsigned i = 0; i < sizeof(Guest::written) / 4; i++) w[i] = 0;
+    // Four of them at once, in the memory that the program has.
+    uint32_t* w = reinterpret_cast<uint32_t*>(&Guest::block(Guest::low & ~2047));
+    uint32_t* const end = reinterpret_cast<uint32_t*>(&Guest::block(Guest::low + Guest::size - 1) + 1);
+    for (; w < end; w += 4) w[0] = w[1] = w[2] = w[3] = 0;
 }
 
-// Where the next `rows` rows go, from row y of the texture. They join the ones
-// before them if they are right below, as every transfer costs extra. Both
+// Where the next `rows` rows go, from row y of the texture, for `width` pixels from x on.
+// They join the ones before them if they are right below, as every transfer costs extra. Both
 // planes have a group of their own that is still open.
-uint32_t* Renderer::room(int plane, int y, int rows, bool direct) {
-    const int limit = direct ? c_directRows : c_groupRows;
+uint32_t* Renderer::room(int plane, int y, int rows, bool direct, int x, int width) {
+    const int limit = direct ? c_directRows : c_groupWords * 4 / width;
     int n = m_open[plane];
-    if (n >= 0 && (m_groups[n].direct != direct || m_groups[n].y + m_groups[n].rows != y || m_groups[n].rows + rows > limit)) {
-        close(plane);
-        n = -1;
+    if (n >= 0) {
+        const Group& g = m_groups[n];
+        if (g.direct != direct || g.x != x || g.width != width || g.y + g.rows != y || g.rows + rows > limit) {
+            close(plane);
+            n = -1;
+        }
     }
     if (n < 0) {
-        for (n = 0; m_groups[n].busy;) {
-            if (++n == c_groups) {
-                start();
-                n = 0;
+        n = 0;
+        while (n < c_groups && m_groups[n].busy) n++;
+        if (n == c_groups) {
+            const uint16_t before = COUNTERS[1].value;
+            for (n = 0; m_groups[n].busy;) {
+                if (++n == c_groups) {
+                    start();
+                    n = 0;
+                }
             }
+            stats.waiting += (uint16_t)(COUNTERS[1].value - before);
         }
-        m_groups[n].plane = plane;
-        m_groups[n].y = y;
-        m_groups[n].rows = 0;
-        m_groups[n].direct = direct;
-        m_groups[n].busy = true;
+        Group& g = m_groups[n];
+        g.plane = plane;
+        g.y = y;
+        g.rows = 0;
+        g.x = x;
+        g.width = width;
+        g.direct = direct;
+        g.busy = true;
         m_open[plane] = n;
     }
-    uint32_t* const at = s_rows[n][m_groups[n].rows];
+    uint32_t* const at = s_rows[n] + m_groups[n].rows * width / 4;
     m_groups[n].rows += rows;
     stats.rows += rows;
+    stats.words += rows * width / 4;
     return at;
 }
 
@@ -228,10 +257,10 @@ void Renderer::send() {
     // The GPU sets bit 15 of the direct ones, or black would be a hole.
     m_gpu.waitReady();
     m_gpu.sendRaw(0xe6000000 | g.direct);
-    const int x = m_right ? c_rightX : c_textureX + g.plane * c_width / 2, y = m_right ? g.plane * 256 + g.y : g.y;
+    const int x = m_right ? c_rightX[g.plane] : c_textureX[g.plane] + g.x / 2, y = m_right ? g.plane * 256 + g.y : g.y;
     m_gpu.uploadToVRAM(
-        reinterpret_cast<uint16_t*>(s_rows[n][m_right ? c_directRows : 0]),
-        {.pos = {{.x = int16_t(x), .y = int16_t(y)}}, .size = {{.w = c_width / 2, .h = g.rows}}},
+        reinterpret_cast<uint16_t*>(s_rows[n] + (m_right ? c_directRows * c_width / 4 : 0)),
+        {.pos = {{.x = int16_t(x), .y = int16_t(y)}}, .size = {{.w = int16_t(g.width / 2), .h = g.rows}}},
         [this]() {
             Group& sent = m_groups[m_queue[m_out % c_groups]];
             m_right = sent.direct && !m_right;
@@ -263,8 +292,10 @@ void Renderer::drain() {
     close(0);
     close(1);
     if (!m_sending && m_out == m_in) return;
+    const uint16_t before = COUNTERS[1].value;
     while (m_sending || m_out != m_in) start();
     m_gpu.waitReady();
+    stats.waiting += (uint16_t)(COUNTERS[1].value - before);
     m_gpu.sendRaw(0xe6000000);
 }
 
@@ -328,10 +359,10 @@ PICTURE_CODE void Renderer::unpackRows(const Display& d, int plane, int first, i
         // `at` is behind it then, as it was behind the line above.
         if (repeated(d, plane, first, y)) continue;
         if (d.start[plane][y] != Display::c_behind) at = d.start[plane][y];
-        for (count = 1; count < 8 && y + count <= last && d.start[plane][y + count] == Display::c_behind;) count++;
         const int slot = m_row[plane][y];
+        for (count = 1; count < 8 && y + count <= last && slot + count < c_rows && d.start[plane][y + count] == Display::c_behind;) count++;
         for (int i = 1; i < count; i++) m_row[plane][y + i] = slot + i;
-        m_rowsUsed[plane] = slot + count;
+        m_nextRow[plane] = slot + count;
         if (!Guest::ok(at)) {
             at = 0;
             continue;
@@ -339,11 +370,7 @@ PICTURE_CODE void Renderer::unpackRows(const Display& d, int plane, int first, i
         const uint32_t group = 0x80000000 | at;
         bool same = shown[slot] == (group | count << 24);
         for (int i = 1; same && i < count; i++) same = shown[slot + i] == (group | (8 + i) << 24);
-        // From two bytes earlier, as in copyRows().
-        for (uint32_t block = (at - 2) >> 9; same && block <= (m_end[plane][slot] - 1) >> 9; block++) {
-            same = !Guest::written[block & 4095];
-        }
-        if (same && m_hold[plane][slot] == (d.plane[plane].hold | 1 << 8)) {
+        if (same && !Guest::changed(at, m_end[plane][slot]) && m_hold[plane][slot] == (d.plane[plane].hold | 1 << 8)) {
             at = m_end[plane][slot];
             continue;
         }
@@ -358,6 +385,7 @@ PICTURE_CODE void Renderer::unpackRows(const Display& d, int plane, int first, i
         for (int i = 0; i < count; i++) {
             if (d.plane[plane].hold > 1) hold(to + i * c_width, d.plane[plane].hold);
             m_hold[plane][slot + i] = d.plane[plane].hold | 1 << 8;
+            m_column[plane][slot + i] = 0;
         }
         m_end[plane][slot] = at;
         shown[slot] = at ? group | count << 24 : 0;
@@ -420,46 +448,42 @@ void endDyuv() {
 }  // namespace
 
 // Most fields change few rows or none. Goes over the ones from `first` on that the texture
-// already has, and returns the first line that needs a closer look. `flag` is what the
-// kind of line adds to its address, and `extra` what m_end has to be, if that counts.
-PICTURE_CODE int Renderer::unchanged(const Display& d, int plane, int first, int last, uint32_t flag,
-                                     const uint32_t* extra, unsigned hold) {
-    const int slot = m_rowsUsed[plane];
+// already has, and returns the first line that needs a closer look.
+PICTURE_CODE int Renderer::unchanged(const Display& d, int plane, int first, int last) {
+    const int slot = m_nextRow[plane];
+    if (last > first + c_rows - 1 - slot) last = first + c_rows - 1 - slot;
     const uint32_t *start = d.start[plane] + first, *shown = m_shown[plane] + slot, *end = m_end[plane] + slot;
+    const uint32_t yuv = d.plane[plane].yuv;
     const uint16_t* held = m_hold[plane] + slot;
+    const unsigned hold = d.plane[plane].hold | 1 << 8;
     uint8_t* row = m_row[plane] + first;
-    uint32_t before = 0, clean = 1;  // the last block that nobody wrote to
+    uint32_t before = 0;
     int y = first, next = slot;
     for (; y <= last; y++) {
         const uint32_t from = *start++;
-        if ((from | flag) != *shown++ || from == before || *held++ != hold || (extra && *end++ != *extra)) break;
-        // From two bytes earlier, as translated code marks a long only where it starts.
-        const uint32_t a = (from - 2) >> 9, b = (from + c_width - 1) >> 9;
-        if (a != clean && Guest::written[a & 4095]) break;
-        if (b != a && Guest::written[b & 4095]) break;
-        clean = b;
+        if ((from | 0x40000000) != *shown++ || from == before || *held++ != hold || *end++ != yuv) break;
+        if (Guest::changed(from, from + c_width)) break;
         before = from;
         *row++ = next++;
     }
-    m_rowsUsed[plane] = next;
+    if (y > first) m_used[plane] = true;
+    m_nextRow[plane] = next;
     return y;
 }
 
 void Renderer::decodeRows(const Display& d, int plane, int first, int last) {
     const uint32_t yuv = d.plane[plane].yuv;
     bool begun = false;
-    const int from = unchanged(d, plane, first, last, 0x40000000, &yuv, d.plane[plane].hold | 1 << 8);
+    const int from = unchanged(d, plane, first, last);
     for (int y = from; y <= last; y++) {
         if (repeated(d, plane, first, y)) continue;
         const int slot = m_row[plane][y];
         const uint32_t from = d.start[plane][y], shown = 0x40000000 | from;
-        // From two bytes earlier, as in copyRows().
-        const uint8_t* written = Guest::written + (((from - 2) >> 9) & 4095);
-        const bool changed = written[0] || (((from - 2) & 511) + c_width + 2 > 512 && written[1]);
-        const bool same = shown == m_shown[plane][slot] && yuv == m_end[plane][slot] && !changed &&
-                          m_hold[plane][slot] == (d.plane[plane].hold | 1 << 8);
+        const bool same = shown == m_shown[plane][slot] && yuv == m_end[plane][slot] &&
+                          m_hold[plane][slot] == (d.plane[plane].hold | 1 << 8) && !Guest::changed(from, from + c_width);
         m_shown[plane][slot] = shown;
         m_end[plane][slot] = yuv;
+        m_column[plane][slot] = 0;
         if (same || (from & 1) || !Guest::ok(from) || !Guest::ok(from + c_width + 4)) continue;
         if (!begun) {
             begun = true;
@@ -501,41 +525,296 @@ void Renderer::skipRows(const Display& d, int plane, int first, int last) {
     m_behind[plane] = at;
 }
 
+namespace {
+
+// Copies pixels into a texture. The words of the program are in our byte order, so the two
+// pixels of each one have to change places. Main memory is only read in whole words, and four
+// at once, as a load waits until the stores before it are done.
+template <bool half, bool odd>
+inline void copyWords(uint32_t* to, uint32_t from, unsigned words) {
+    const uint32_t* in = reinterpret_cast<const uint32_t*>(Guest::host(from & ~3));
+    constexpr uint32_t c_low = 0x00ff00ff;
+    constexpr bool c_plain = !half && !odd;
+    auto turn = [](uint32_t now, uint32_t next) {
+        if (c_plain) return (now & c_low) << 8 | (now >> 8 & c_low);
+        // The first pixel is the lowest byte of the upper half.
+        if (half && odd) return (now >> 16 & 0xff) | (next & 0xff00ff00) | (next & 0xff) << 16;
+        if (odd) return (now & c_low) | (now >> 16 & 0xff00) | (next & 0xff00) << 16;
+        const uint32_t v = now >> 16 | next << 16;
+        return (v & c_low) << 8 | (v >> 8 & c_low);
+    };
+    uint32_t last = c_plain ? 0 : *in++;
+    for (uint32_t* const end = to + (words & ~3); to < end; to += 4) {
+        uint32_t a = in[0], b = in[1], c = in[2], d = in[3];
+        asm volatile("" : "+r"(a), "+r"(b), "+r"(c), "+r"(d));
+        in += 4;
+        if (c_plain) {
+            a = turn(a, 0);
+            b = turn(b, 0);
+            c = turn(c, 0);
+            d = turn(d, 0);
+        } else {
+            const uint32_t first = turn(last, a), next = d;
+            a = turn(a, b);
+            b = turn(b, c);
+            d = turn(c, d);
+            c = b;
+            b = a;
+            a = first;
+            last = next;
+        }
+        asm volatile("" : "+r"(a), "+r"(b), "+r"(c), "+r"(d));
+        to[0] = a;
+        to[1] = b;
+        to[2] = c;
+        to[3] = d;
+    }
+    for (uint32_t* const end = to + (words & 3); to < end; to++) {
+        const uint32_t v = *in++;
+        *to = c_plain ? turn(v, 0) : turn(last, v);
+        last = v;
+    }
+}
+
+PICTURE_CODE void copyPixels(uint32_t* to, uint32_t from, unsigned words) {
+    switch (from & 3) {
+        case 0:
+            return copyWords<false, false>(to, from, words);
+        case 1:
+            return copyWords<false, true>(to, from, words);
+        case 2:
+            return copyWords<true, false>(to, from, words);
+        default:
+            return copyWords<true, true>(to, from, words);
+    }
+}
+
+// Whether a line is all in the program's memory.
+inline bool visible(uint32_t start) { return Guest::ok(start) && Guest::ok(start + c_width); }
+
+struct __attribute__((packed, may_alias)) Unaligned {
+    uint32_t word;
+};
+
+}  // namespace
+
+// Copies `width` pixels for each of these lines, the ones that are `offset` behind their
+// start, to column x of the rows from `row` on.
+PICTURE_CODE void Renderer::copyRun(int plane, int row, const uint32_t* starts, int rows, int offset, int x, int width) {
+    const unsigned words = width / 4;
+    stats.pieces++;
+    // A node has a head and up to 14 words, which the GPU takes in one go. The first one has the
+    // three of the command.
+    constexpr unsigned c_most = 14;
+    if (words <= c_most) {
+        const unsigned each = c_most / words, nodes = (rows + each - 1) / each;
+        const unsigned need = 4 + nodes + rows * words;
+        uint32_t* to = m_pieceTop - need;
+        const Node* const nodesHere = m_buffers[m_gpu.getParity()];
+        if (to >= reinterpret_cast<const uint32_t*>(nodesHere + (m_started ? m_node : 0) + c_keptNodes)) {
+            stats.rows += rows;
+            stats.words += rows * words;
+            m_pieceTop = to;
+            m_nodeLimit = (reinterpret_cast<uintptr_t>(to) - reinterpret_cast<uintptr_t>(nodesHere)) / sizeof(Node);
+            auto next = [](const uint32_t* at) { return reinterpret_cast<uintptr_t>(at) & 0xffffff; };
+            if (m_lastPiece) {
+                *m_lastPiece = (*m_lastPiece & 0xff000000) | next(to);
+            } else {
+                m_firstPiece = to;
+            }
+            to[0] = 3 << 24 | next(to + 4);
+            to[1] = 0xa0000000;
+            to[2] = row << 16 | (c_textureX[plane] + x / 2);
+            to[3] = rows << 16 | width / 2;
+            to += 4;
+            while (rows) {
+                const unsigned n = unsigned(rows) < each ? rows : each, count = n * words;
+                m_lastPiece = to;
+                to[0] = count << 24 | next(to + 1 + count);
+                to++;
+                for (const uint32_t* const end = starts + n; starts < end; to += words) copyPixels(to, *starts++ + offset, words);
+                rows -= n;
+            }
+            return;
+        }
+    }
+    while (rows) {
+        const int most = c_groupWords / words, n = rows < most ? rows : most;
+        uint32_t* to = room(plane, row, n, false, x, width);
+        for (const uint32_t* const end = starts + n; starts < end; to += words) copyPixels(to, *starts++ + offset, words);
+        row += n;
+        rows -= n;
+    }
+}
+
+// When a picture moves up or down, its lines are found in rows further down or up.
+void Renderer::findBase(int plane, uint32_t start) {
+    auto distance = [&](uint8_t row) -> uint32_t {
+        const uint32_t shown = m_shown[plane][row];
+        if (!shown || shown >> 30 || m_hold[plane][row] != 0x0101) return c_width;
+        return shown > start ? shown - start : start - shown;
+    };
+    const uint8_t base = m_base[plane];
+    uint32_t best = distance(base);
+    for (int i = 1; best && i <= 32; i++) {
+        for (const uint8_t row : {uint8_t(base + i), uint8_t(base - i)}) {
+            if (const uint32_t d = distance(row); d < best) {
+                best = d;
+                m_base[plane] = row;
+            }
+        }
+    }
+    m_nextRow[plane] = m_base[plane];
+}
+
+// Plain lines.
 void Renderer::copyRows(const Display& d, int plane, int first, int last) {
-    const int from = unchanged(d, plane, first, last, 0, nullptr, d.plane[plane].hold | d.plane[plane].repeat << 8);
-    for (int y = from; y <= last; y++) {
+    if (d.plane[plane].hold > 1 || d.plane[plane].repeat > 1) {
+        copyCoarseRows(d, plane, first, last);
+        return;
+    }
+    if (!m_used[plane]) findBase(plane, d.start[plane][first]);
+    // First what has come into sight.
+    uint32_t fresh[c_rows / 32] = {};
+    const uint32_t* const starts = d.start[plane];
+    uint8_t* const rowOf = m_row[plane];
+    uint16_t* const holds = m_hold[plane];
+    uint16_t* const columns = m_column[plane];
+    uint32_t* const shown = m_shown[plane];
+    int before = -1;
+    auto check = [&](int column) {
+        if (before >= 0 && column != before) m_repeats = true;
+        before = column;
+    };
+    for (int y = first; y <= last; y++) {
+        // Mostly nothing has moved.
+        if (y > first) {
+            unsigned row = m_nextRow[plane];
+            for (uint32_t above = starts[y - 1]; y <= last && row < c_rows; y++, row++) {
+                const uint32_t start = starts[y];
+                if (start != shown[row] || start == above || columns[row] != before || holds[row] != 0x0101) break;
+                rowOf[y] = row;
+                above = start;
+            }
+            m_nextRow[plane] = row;
+            if (y > last) break;
+        }
+        if (repeated(d, plane, first, y)) continue;
+        const int row = rowOf[y];
+        const uint32_t start = starts[y];
+        int column = columns[row];
+        if (holds[row] == 0x0101) {
+            const int by = start - shown[row];
+            if (!by) {
+                check(column);
+                continue;
+            }
+            if (shown[row] && !(shown[row] >> 30) && by > -c_width && by < c_width && visible(start)) {
+                // The lines below mostly move by as much.
+                const int old = column;
+                int rows = 1;
+                column = (column + by) & (c_ring - 1);
+                shown[row] = start;
+                columns[row] = column;
+                check(column);
+                for (; y + rows <= last && row + rows < c_rows; rows++) {
+                    const uint32_t next = starts[y + rows];
+                    const int at = row + rows;
+                    if (next - shown[at] != uint32_t(by) || !shown[at] || columns[at] != old || holds[at] != 0x0101) break;
+                    if (next == starts[y + rows - 1] || !visible(next)) break;
+                    shown[at] = next;
+                    columns[at] = column;
+                    rowOf[y + rows] = at;
+                }
+                m_nextRow[plane] = row + rows;
+                // Always whole words. The pixels too many are ones that are there already,
+                // or that nobody sees.
+                int x = (by > 0 ? column + c_width - by : column) & ~3;
+                const int end = (by > 0 ? column + c_width + 3 : column - by + 3) & ~3;
+                while (x < end) {
+                    // The columns before the first one are behind the end of the ring.
+                    const int right = x < c_ring && end > c_ring ? c_ring : end;
+                    const int around = x < c_ring ? 0 : c_ring;
+                    copyRun(plane, row, starts + y, rows, x - column, x - around, right - x);
+                    x = right;
+                }
+                y += rows - 1;
+                continue;
+            }
+        }
+        fresh[row / 32] |= 1u << (row & 31);
+        shown[row] = start;
+        holds[row] = 0x0101;
+        columns[row] = 0;
+        check(0);
+        if (visible(start)) copyRun(plane, row, starts + y, 1, 0, 0, c_width);
+    }
+    // Then what the program wrote to, in columns of 32 pixels, so that what is changed in
+    // neighboring rows goes there together. One bit for each column.
+    uint16_t changed[c_height + 1];
+    unsigned any = 0;
+    uint32_t above = 0;
+    for (int y = first; y <= last; y++) {
+        const uint32_t start = starts[y];
+        changed[y] = 0;
+        if (start == above) continue;
+        above = start;
+        // From two bytes earlier, as translated code marks a long only where it starts.
+        constexpr unsigned c_shift = Guest::c_blockShift;
+        const uint32_t a = (start - 2) >> c_shift, b = (start + c_width - 1) >> c_shift;
+        const uint8_t* const written = &Guest::block(start - 2);
+        const int count = b - a;
+        static_assert(c_width / Guest::c_blockSize == 6);  // so seven or eight of them
+        const Unaligned* const four = reinterpret_cast<const Unaligned*>(written);
+        if (!(four[0].word | (count < 7 ? four[1].word & 0xffffff : four[1].word))) continue;
+        const int row = rowOf[y], column = columns[row];
+        if ((fresh[row / 32] >> (row & 31) & 1) || !visible(start)) continue;
+        unsigned bits = 0;
+        for (int i = 0; i <= count; i++) {
+            if (!written[i]) continue;
+            int left = ((a + i) << c_shift) - start, right = ((a + i + 1) << c_shift) + 1 - start;
+            if (left < 0) left = 0;
+            if (right >= c_width) right = c_width - 1;
+            for (int n = (column + left) / c_tile; n <= (column + right) / c_tile; n++) bits |= 1 << (n & (c_ring / c_tile - 1));
+        }
+        changed[y] = bits;
+        any |= bits;
+    }
+    changed[last + 1] = 0;
+    for (int bit = 1, x = 0; x < c_ring; bit <<= 1, x += c_tile) {
+        if (!(any & bit)) continue;
+        for (int y = first; y <= last;) {
+            if (!(changed[y] & bit)) {
+                y++;
+                continue;
+            }
+            const int row = rowOf[y], column = columns[row];
+            int rows = 1;
+            while ((changed[y + rows] & bit) && row + rows == rowOf[y + rows] && columns[row + rows] == column) rows++;
+            // The ones before the first column are behind the end of the ring. There is a gap of
+            // more than one between the last and the first one.
+            copyRun(plane, row, starts + y, rows, x - column + (x + c_tile <= column ? c_ring : 0), x, c_tile);
+            y += rows;
+        }
+    }
+}
+
+// Lines that are held or repeated: always whole.
+void Renderer::copyCoarseRows(const Display& d, int plane, int first, int last) {
+    const unsigned held = d.plane[plane].hold | d.plane[plane].repeat << 8;
+    for (int y = first; y <= last; y++) {
         if (repeated(d, plane, first, y)) continue;
         const int slot = m_row[plane][y];
         const uint32_t from = d.start[plane][y];
-        // From two bytes earlier, as translated code marks a long only where it
-        // starts.
-        const uint8_t* written = Guest::written + (((from - 2) >> 9) & 4095);
-        const unsigned held = d.plane[plane].hold | d.plane[plane].repeat << 8;
-        if (from == m_shown[plane][slot] && held == m_hold[plane][slot] && !written[0] && !((((from - 2) & 511) + c_width + 2 > 512) && written[1])) {
-            continue;
-        }
+        if (from == m_shown[plane][slot] && held == m_hold[plane][slot] && !Guest::changed(from, from + c_width)) continue;
         m_shown[plane][slot] = from;
         m_hold[plane][slot] = held;
+        m_column[plane][slot] = 0;
         if (!Guest::ok(from) || !Guest::ok(from + c_width)) continue;
-        // The words of the program are in our byte order, so the two pixels
-        // of each one have to change places.
-        uint32_t* const row = room(plane, slot, 1, false);
-        uint32_t* to = row;
-        if ((from & 3) == 0) {
-            const uint32_t* in = reinterpret_cast<const uint32_t*>(Guest::host(from));
-            constexpr uint32_t c_even = 0x00ff00ff;
-            for (int i = 0; i < c_width / 4; i++) {
-                const uint32_t v = *in++;
-                *to++ = ((v & c_even) << 8) | ((v >> 8) & c_even);
-            }
-        } else {
-            for (uint32_t at = from; at < from + c_width; at += 4) {
-                *to++ = Guest::get8(at) | Guest::get8(at + 1) << 8 | Guest::get8(at + 2) << 16 |
-                        Guest::get8(at + 3) << 24;
-            }
-        }
-        repeat(reinterpret_cast<uint8_t*>(row), held >> 8);
-        hold(reinterpret_cast<uint8_t*>(row), held & 255);
+        uint32_t* const to = room(plane, slot, 1, false);
+        copyPixels(to, from, c_width / 4);
+        repeat(reinterpret_cast<uint8_t*>(to), held >> 8);
+        hold(reinterpret_cast<uint8_t*>(to), held & 255);
     }
 }
 
@@ -599,7 +878,8 @@ bool Renderer::repeated(const Display& d, int plane, int first, int y) {
         m_repeats = true;
         return true;
     }
-    m_row[plane][y] = m_rowsUsed[plane]++;
+    m_row[plane][y] = m_nextRow[plane]++;
+    m_used[plane] = true;
     return false;
 }
 
@@ -636,7 +916,13 @@ bool Renderer::prepare(const Display& d, int plane, int first, int last) {
         if (p.coding == Display::Dyuv) {
             decodeRows(d, plane, first, last);
         } else {
+#ifdef STATS
+            const uint16_t before = COUNTERS[1].value;
+#endif
             copyRows(d, plane, first, last);
+#ifdef STATS
+            stats.copying += (uint16_t)(COUNTERS[1].value - before);
+#endif
         }
     }
     return drawn;
@@ -645,18 +931,23 @@ bool Renderer::prepare(const Display& d, int plane, int first, int last) {
 // The columns from `left` to `right` of some lines.
 PICTURE_CODE void Renderer::draw(const Layer& layer, int first, int last, int left, int right, int factor) {
     const uint32_t color = layer.color | c_shares.level[factor], rows = (last - first + 1) << 16;
-    for (int half = 0; half < 2; half++) {
-        const auto& s = layer.half[half];
-        const int x = left > s.left ? left : s.left, end = right < s.right ? right : s.right;
-        if (x >= end) continue;
+    const int row = m_row[layer.plane][first];
+    unsigned u = m_column[layer.plane][row] + left, half = 0;
+    for (int x = left, end; x < right; u += end - x, x = end) {
+        while (u >= layer.width) {
+            u -= layer.width;
+            half ^= 1;
+        }
+        end = x + layer.width - u;
+        if (end > right) end = right;
         List& l = m_lists[m_gpu.getParity()][layer.list + half];
-        if (l.mode != s.texture) {
+        if (l.mode != layer.texture[half]) {
             uint32_t* const w = reserve(layer.list + half, 1);
             if (!w) return;
-            w[0] = l.mode = s.texture;
+            w[0] = l.mode = layer.texture[half];
             l.rectangle = nullptr;
         }
-        const uint32_t position = first << 16 | x, width = end - x, source = layer.colors | m_row[layer.plane][first] << 8 | (x - s.left);
+        const uint32_t position = first << 16 | x, width = end - x, source = layer.colors | row << 8 | u;
         // The one before it, only longer?
         uint32_t* w = l.rectangle;
         if (w && w[0] == color && w[1] + (w[3] & 0xffff0000) == position && (w[3] & 0xffff) == width &&
@@ -685,7 +976,7 @@ bool Renderer::turn(Pen& pen) {
 PICTURE_CODE uint32_t* Renderer::newNode(unsigned list) {
     List& l = m_lists[m_gpu.getParity()][list];
     Node* const nodes = m_buffers[m_gpu.getParity()];
-    if (m_node == c_nodes) return nullptr;
+    if (m_node == m_nodeLimit) return nullptr;
     if (l.last < 0) {
         l.first = m_node;
     } else {
@@ -713,6 +1004,10 @@ bool Renderer::canMask(const Display& d, int first, int last, int back, int fron
 #endif
     if (m_same || d.mix || d.twoMattes || d.matteSet[last] - d.matteSet[first] < 16) return false;
     if (how != 3 && how != 4 && how != 11 && how != 12) return false;
+    // drawMasked() has its spans begin at column 0 of the texture.
+    for (int y = first; y <= last; y++) {
+        if (m_column[front][m_row[front][y]]) return false;
+    }
     // The pixels of the one in the back must not have the mask bit, and DYUV ones do.
     const uint8_t behind = d.plane[back].transparency;
     return d.plane[back].coding != Display::Dyuv && (behind == 8 || behind == 1 || behind == 9) &&
@@ -752,14 +1047,14 @@ PICTURE_CODE void Renderer::drawMasked(const Display& d, const Layer* layers, in
     }
     *work.pens[0].at++ = 0xe6000001;
     *work.pens[1].at++ = 0xe6000002;
-    *work.pens[1].at++ = front.half[0].texture;
-    *work.pens[2].at++ = front.half[1].texture;
+    *work.pens[1].at++ = front.texture[0];
+    *work.pens[2].at++ = front.texture[1];
     m_lists[m_gpu.getParity()][c_spans].mode = 0;
     m_lists[m_gpu.getParity()][c_spans + 1].mode = 0;
 
     const uint32_t flagBit = front.how == 4 || front.how == 12;
     const bool holeIf = front.how < 8;
-    const int middle = front.half[0].right, plane = front.plane;
+    const int middle = int(front.width), plane = front.plane;
     const uint8_t* rowOf = m_row[plane] + first;
     const uint16_t* set = d.matteSet + first;
     for (int y = first; y <= last; y++) {
@@ -869,10 +1164,10 @@ PICTURE_CODE void Renderer::lines(const Display& d, int first, int last) {
         l.colors = dyuv ? 0 : clut(d, plane, masked && !i) << 16;
         // Blending adds. Texture coordinates end at 255, and the halves of a DYUV line are apart.
         const uint32_t mode = 0xe1000400 | 1 << 5 | (dyuv ? 2 : 1) << 7;
-        const uint32_t page = (c_textureX + plane * c_width / 2) / 64;
-        const int middle = dyuv ? c_width / 2 : 256;
-        l.half[0] = {mode | page, 0, middle};
-        l.half[1] = {mode | (dyuv ? c_rightX / 64 | plane << 4 : page + 2), middle, c_width};
+        const uint32_t page = c_textureX[plane] / 64;
+        l.width = dyuv ? c_width / 2 : c_ring / 2;
+        l.texture[0] = mode | page;
+        l.texture[1] = mode | (dyuv ? c_rightX[plane] / 64 | plane << 4 : page + 2);
     }
     if (!count) return;
     for (int i = 0; i < count; i++) work.layers[i] = now[i];
@@ -888,8 +1183,8 @@ PICTURE_CODE void Renderer::lines(const Display& d, int first, int last) {
             if (d.matteSet[next] != set) return false;
             if (!m_repeats) return true;
             for (int i = 0; i < count; i++) {
-                const uint8_t* const row = m_row[work.layers[i].plane] + next;
-                if (row[0] != row[-1] + 1) return false;
+                const int plane = work.layers[i].plane, row = m_row[plane][next], above = m_row[plane][next - 1];
+                if (row != ((above + 1) & (c_rows - 1)) || m_column[plane][row] != m_column[plane][above]) return false;
             }
             return true;
         };
