@@ -9,6 +9,10 @@ says where.
 
 *TwBurn's controller test, off the video output of a SCPH-1001.*
 
+![A fox in front of the moon](docs/fox-scph1001.png)
+
+*`tests/fox.s`, off the same console: a run-length picture that stays packed in memory, with stars that are holes in it.*
+
 It is early. What works today, checked on a SCPH-1001:
 
 - program modules: header, CRC, initialized data and its pointers, parameters, stack;
@@ -16,6 +20,7 @@ It is early. What works today, checked on a SCPH-1001:
   in memory and lost at power-off;
 - pictures made with the display control calls (`SS_DC`): both planes, 7 and 8 bits per pixel, the colors, color keys,
   mixing, line control tables, and the `line_event` event;
+- run-length pictures with 7 bits per pixel, unpacked again whenever they change;
 - controllers as the player's pointing devices, one for each port;
 - the [controller test](https://github.com/TwBurn/cdi-debugcontrol) by TwBurn, at the full 60 fields per second;
 - three of the examples of [clang-retro/cdi-sdk](https://github.com/clang-retro/cdi-sdk): `hello`, `sysinfo`, and
@@ -31,8 +36,15 @@ How fast the program's own code runs, on a SCPH-1001, over the controller test's
 
 How many of those a real player does in a second is not measured here.
 
-Not there yet: run-length (`ps1/runlength.s` unpacks the lines, nothing calls it), DYUV, RGB and 4-bit pictures, mattes, mosaics, the drawing calls (`SS_DM`, `SS_DR`), the
-graphics cursor, sound, anything from a disc, signals, trap handler modules, and the timing of
+Translating takes one or two milliseconds for each piece of code, so there is only so much of it in a field, and the
+rest is interpreted until a later one.
+
+The fox is 384 by 280 pixels in 25863 bytes, and all of the visible 240 lines are unpacked for every step that it
+moves. With everything else that takes up to 255 of the 263 scanlines of a field, so it is 60 steps per second, and not
+much more would fit. A picture with longer runs is much quicker, about three times for the controller test's background.
+
+Not there yet: run-length with 3 bits per pixel, DYUV, RGB and 4-bit pictures, mattes, mosaics, the drawing calls
+(`SS_DM`, `SS_DR`), the graphics cursor, sound, anything from a disc, signals, trap handler modules, and the timing of
 the player's CPU. No commercial title runs, and none may ever.
 
 ## Building
@@ -59,7 +71,7 @@ ps1-cdi/host/out/run -v ps1-cdi/tests/hello.mod
   what it can't do: divisions, decimal arithmetic, `ADDX` and `SUBX`, `ROXL` and `ROXR`, and some rare ones.
 - `os/`: modules, memory, paths and system calls.
 - `ps1/`: the PlayStation program.
-- `tests/`: a program module, and `runlength`, which checks and measures the run-length code on the console.
+- `tests/`: two program modules, `hello` and `fox`, with their sources, and `runlength`, which checks and measures the run-length code on the console.
 - `host/`: the PC program, and `vectors`, which runs the user-mode half of
   [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000): 158659 instructions, and all of them end with the
   right registers, memory and flags. `jit` does the same with the translator, on a small interpreter for the console's

@@ -207,6 +207,10 @@ void System::describe(uint16_t code) {
     m_platform.note(line.c_str());
 }
 
+// A system call takes about as long as this many instructions. An estimate, so
+// that a program that does little else still comes back in time.
+constexpr int32_t c_callCost = 10;
+
 System::Status System::run(int32_t instructions) {
     if (m_exited) return Status::Exited;
     if (m_stopped) return Status::Stopped;
@@ -219,13 +223,15 @@ System::Status System::run(int32_t instructions) {
         m_cpu.d[1] = 1;
         m_wait = Wait::Nothing;
     }
-    while (true) {
+    while (instructions > 0) {
 #ifdef M68K_JIT
         const m68k::Stop why = m68k::jit::run(m_cpu, instructions);
 #else
         const m68k::Stop why = m68k::run<Guest>(m_cpu, instructions);
 #endif
-        m_instructions += m68k::executed(m_cpu, instructions);
+        const uint32_t count = m68k::executed(m_cpu, instructions);
+        m_instructions += count;
+        instructions -= count + c_callCost;
         if (why == m68k::Stop::Budget) return Status::Running;
         if (why != m68k::Stop::Trap) {
             Line<96> line;
@@ -257,6 +263,7 @@ System::Status System::run(int32_t instructions) {
         }
         if (m_wait != Wait::Nothing) return Status::Waiting;
     }
+    return Status::Running;
 }
 
 uint16_t System::dispatch(uint16_t code) {

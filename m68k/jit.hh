@@ -50,6 +50,11 @@ void reset(State&);
 // reads anymore may be wrong.
 Stop run(State&, int32_t count);
 
+// Asked before every translation, which takes one or two milliseconds on the
+// console. With false, the code is interpreted until it is reached again.
+// Without a function there is no limit.
+extern bool (*g_mayTranslate)();
+
 struct Stats {
     uint32_t blocks, words, resets, links;
     uint32_t steps;  // instructions that went through the interpreter

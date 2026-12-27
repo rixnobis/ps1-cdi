@@ -38,6 +38,7 @@ extern "C" void flushCache();
 namespace m68k::jit {
 
 Stats g_stats;
+bool (*g_mayTranslate)();
 
 #ifdef M68K_HOST
 unsigned g_maxInstructions = 64, g_threshold = 4;
@@ -2073,6 +2074,7 @@ uint32_t find(uint32_t pc) {
         seen++;
         return 0;
     }
+    if (g_mayTranslate && !g_mayTranslate()) return 0;
     if (s_free + c_blockWords > s_arena + c_arenaWords) reset(*s_state);
     e.code = s_translator.translate(pc);
     e.pc = pc;

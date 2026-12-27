@@ -150,6 +150,25 @@ class MainScene final : public psyqo::Scene {
 };
 
 MainScene s_scene;
+
+// The program has a field's time together with the drawing. New code is
+// translated only early in that, at least one block in every field, and
+// interpreted after that. So it takes some fields until all of the program is
+// translated, but none of them takes much longer than it should.
+constexpr uint32_t c_fieldLines = 263;
+uint32_t s_fieldStart, s_drew;
+bool s_translated, s_refused;
+#ifdef M68K_JIT
+bool mayTranslate() {
+    const uint32_t end = c_fieldLines - 90;  // a block, and what is left to do after it
+    if (s_translated && scanlines() - s_fieldStart + s_drew > end) {
+        s_refused = true;
+        return false;
+    }
+    s_translated = true;
+    return true;
+}
+#endif
 #ifdef STATS
 uint32_t s_busy;  // scanlines spent in the program and its system calls
 uint32_t s_drawing, s_unpacking, s_took, s_most, s_late;
@@ -174,6 +193,9 @@ void App::createScene() {
 void MainScene::start(StartReason) {
     cdi::Guest::low = reinterpret_cast<uint32_t>(s_guest) & 0x1fffff;
     cdi::Guest::size = sizeof(s_guest);
+#ifdef M68K_JIT
+    m68k::jit::g_mayTranslate = mayTranslate;
+#endif
 #ifdef TRACE
     s_system.trace(true);
 #endif
@@ -186,14 +208,17 @@ void MainScene::start(StartReason) {
 
 void MainScene::frame() {
     if (!m_done) {
-        const uint32_t start = scanlines();
+        const uint32_t start = s_fieldStart = scanlines();
+        s_translated = s_refused = false;
+        const uint32_t most = s_drew < 180 ? 240 - s_drew : 60;
 #ifdef STATS
         const uint32_t before = s_system.instructions();
 #endif
         cdi::System::Status status;
         do {
-            status = s_system.run(2000);
-        } while (status == cdi::System::Status::Running && scanlines() - start < 200);
+            // Interpreted code is slow, so look at the time more often then.
+            status = s_system.run(s_refused ? 300 : 2000);
+        } while (status == cdi::System::Status::Running && scanlines() - start < most);
 #ifdef STATS
         const uint32_t took = scanlines() - start, count = s_system.instructions() - before;
         s_busy += s_took = took;
@@ -221,17 +246,16 @@ void MainScene::frame() {
         }
     }
     if (s_system.shown()) {
-        s_renderer.begin();
-#ifdef STATS
         const uint32_t began = scanlines();
-#endif
+        s_renderer.begin();
         s_system.field(s_renderer);
         s_renderer.end();
+        s_drew = scanlines() - began;
 #ifdef STATS
-        const uint32_t drawing = scanlines() - began;
-        s_drawing += drawing;
-        if (s_took + drawing > s_most) s_most = s_took + drawing;
-        if (s_took + drawing > 262) s_late++;
+        s_drawing += s_drew;
+        if (s_took + s_drew > 280) ramsyscall_printf("%u lines, then %u for the picture\n", s_took, s_drew);
+        if (s_took + s_drew > s_most) s_most = s_took + s_drew;
+        if (s_took + s_drew >= c_fieldLines) s_late++;
         s_unpacking += s_renderer.stats.unpacking;
         static uint32_t s_frames, s_before, s_start, s_rows;
         s_rows += s_renderer.stats.rows;
