@@ -5,6 +5,10 @@ its own code runs in a 68000 interpreter, and every call it makes to the system 
 CD-i ROM in this, and the player's chips are not emulated: a program that goes around the system stops with a line that
 says where.
 
+![TwBurn's CD-i controller test, off the video output of a SCPH-1001](docs/debugcontrol-scph1001.png)
+
+*TwBurn's controller test, off the video output of a SCPH-1001.*
+
 It is early. What works today, checked on a SCPH-1001:
 
 - program modules: header, CRC, initialized data and its pointers, parameters, stack;
