@@ -156,7 +156,7 @@ uint16_t System::mount() {
             }
             m_mount = Mount::Done;
             m_cached = 0;
-            m_working = m_execution = 1;
+            m_self.working = m_self.execution = 1;
             [[fallthrough]];
         case Mount::Done:
         case Mount::None:
@@ -254,7 +254,7 @@ uint16_t System::find(const char* name, unsigned from, Path& path, unsigned& num
 uint16_t System::openDisc(const char* name, uint8_t mode, Path& path) {
     if (m_mount != Mount::Done) return error::PathNotFound;
     if (mode & 2) return error::WriteProtect;
-    unsigned from = mode & 4 ? m_execution : m_working;
+    unsigned from = mode & 4 ? m_self.execution : m_self.working;
     if (name[0] == '/') {
         name += 3;
         if (name[0] == '@') {
@@ -287,11 +287,11 @@ uint16_t System::changeDirectory() {
     const uint8_t mode = m_cpu.d[0];
     Path path;
     unsigned number;
-    const uint16_t e = find(name[0] == '/' ? name + 3 : name, name[0] == '/' ? 1 : m_working, path, number);
+    const uint16_t e = find(name[0] == '/' ? name + 3 : name, name[0] == '/' ? 1 : m_self.working, path, number);
     if (e) return e;
     if (!number) return error::NoAccess;
-    if (mode & 1) m_working = number;
-    if (mode & 0xc) m_execution = number;  // bit 3 in the text, 2 for the mode of a file
+    if (mode & 1) m_self.working = number;
+    if (mode & 0xc) m_self.execution = number;  // bit 3 in the text, 2 for the mode of a file
     m_cpu.a[0] = end;
     return 0;
 }
@@ -364,7 +364,7 @@ void System::insert(const char* program) {
     m_mount = Mount::Look;
     m_streaming = false;
     m_track = m_progress = 0;
-    m_wait = Wait::Boot;
+    m_self.wait = Wait::Boot;
 }
 
 uint16_t System::boot() {
@@ -378,21 +378,10 @@ uint16_t System::boot() {
         while (line.c_str()[length]) length++;
         m_platform.print(line.c_str(), length);
     }
-    if (m_boot.kind == Kind::Closed) {
-        Path path;
-        unsigned number;
-        // The label has a path name, from the root.
-        const char* name = m_program ? m_program : m_application;
-        if (name[0] == '/' && onDisc(name)) name += 3;
-        if (const uint16_t e = find(name, 1, path, number)) return e;
-        if (path.directory) return error::NoAccess;
-        m_module = allocate(path.size);
-        if (!m_module) return error::MemoryFull;
-        m_boot = path;
-        m_progress = 0;
-    }
-    if (const uint16_t e = readDisc(m_boot, m_module, m_boot.size, false)) return e;
-    return start(m_boot.size, "");
+    // The label has a path name, from the root.
+    const char* const name = m_program ? m_program : m_application;
+    if (const uint16_t e = loadFile(name, 1)) return e;
+    return begin(m_loaded, "");
 }
 
 }  // namespace cdi

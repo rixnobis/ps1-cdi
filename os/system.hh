@@ -91,7 +91,7 @@ class System {
     // Has to be called once for every field of video. Hands the picture to the
     // sink, if the program shows one.
     void field(Display::Sink&);
-    bool shown() const { return m_display.plane[0].field || m_display.plane[1].field; }
+    bool shown() const { return m_shown; }
     // Lines of the television: 280 for a 625-line one, 240 for 525. Set it
     // before load().
     void lines(int count) { m_lines = count; }
@@ -108,6 +108,7 @@ class System {
     struct Block {
         uint32_t at, size;
         bool used;
+        uint16_t owner;  // a process, or 0
     };
     struct File {
         char name[29];
@@ -125,12 +126,14 @@ class System {
         uint32_t foreign;  // sectors of other files that were in between
         uint8_t number, keep, leave;  // of an interleaved file: so many are its own, so many not
         bool directory, raw;
+        uint8_t links;  // so many path numbers of processes are this one
     };
     enum class Wait : uint8_t { Nothing, Until, Event, Call, Boot };
     struct Play {
         Path* path;  // null when there is none
         uint32_t control, sector;
         bool paused;
+        uint16_t owner;
     };
     // Of sound, see sound.cpp.
     struct Map {
@@ -143,6 +146,26 @@ class System {
         uint32_t status, sector, loops, now;
         uint32_t next;  // when the sector after this one is due, in 7500ths of a second
         uint8_t coding;
+        uint16_t owner;
+    };
+    struct ModuleFile {
+        uint32_t at, size;  // with one module or more
+        uint16_t links;
+    };
+    static constexpr unsigned c_signals = 32, c_paths = 32, c_depth = 3;
+    static constexpr uint8_t c_closed = 0xff;
+    struct Process {
+        m68k::State cpu;  // while it is not awake
+        uint16_t id;
+        Wait wait;
+        bool awake;     // by a signal that does only that
+        bool forever;   // a sleep without an end
+        uint16_t call;  // the one that has to be made again
+        uint32_t module, until, handler, data;
+        uint32_t signals, masked;
+        uint16_t queue[c_signals];
+        unsigned working, execution;  // the current directories
+        uint8_t path[c_paths];        // in m_open
     };
     struct Table {
         uint32_t at;  // 0 when free
@@ -154,10 +177,10 @@ class System {
         int x, y, originX, originY;
         uint32_t buttons;
         uint16_t signal;  // to be sent once when it changes
+        uint16_t owner;
     };
 
     void reset();
-    Error start(uint32_t fileSize, const char* parameters);
     Error dispatch(uint16_t code);
     void finish(Error);
     void describe(uint16_t code);
@@ -166,13 +189,17 @@ class System {
 
     // memory.cpp
     void resetMemory();
-    uint32_t allocate(uint32_t size);
+    uint32_t allocate(uint32_t size, uint16_t owner);
+    uint32_t allocate(uint32_t size) { return allocate(size, m_self.id); }
+    void releaseAll(uint16_t owner);
     uint32_t largest() const;
     bool release(uint32_t at);
 
     // files.cpp
     void resetPaths();
     Path* path();
+    void close(uint8_t open);
+    int openPath(uint8_t open);
     Error callPath(uint16_t code);
     Error open(bool create);
     Error remove();
@@ -201,6 +228,23 @@ class System {
     bool onDisc(const char* name) const;
     Error readDisc(Path& path, uint32_t to, uint32_t count, bool line);
     void copy(uint32_t to, const uint8_t* from, uint32_t size);
+
+    // process.cpp
+    Error addModules(uint32_t at, uint32_t size);
+    uint32_t findModule(const char* name) const;
+    ModuleFile* fileOf(uint32_t module);
+    void unlink(uint32_t module);
+    Error loadFile(const char* name, unsigned from);
+    Error start(Process&, uint32_t module, uint32_t extra, uint32_t parameters);
+    bool takeParameters();
+    Error program(uint32_t& module, uint32_t& end);
+    Error fork();
+    Error wait();
+    Error chain();
+    Error link(bool load);
+    void clear(Process&);
+    void exit(uint16_t status);
+    Process* process(uint32_t id);
 
     // play.cpp
     Error startPlay(Path& path);
@@ -234,35 +278,37 @@ class System {
 
     Error time();
     Error sleep();
+    bool alone();
+    Error begin(uint32_t module, const char* parameters);
 
     // Signals. They wait in a queue until the program may take them: between two of
     // its instructions, but not in the middle of a system call.
     static constexpr Error c_restored = 0xfffe;  // the registers are right already
-    void send(uint16_t signal);
-    bool signaled() const { return m_awake || (m_signals && !m_masked); }
+    void send(uint16_t signal, uint16_t process);
+    bool signaled() const { return m_self.awake || (m_self.signals && !m_self.masked); }
     void intercept();
     Error returnFromIntercept();
 
     Platform& m_platform;
     m68k::State& m_cpu;
-    uint32_t m_module = 0, m_calls = 0, m_instructions = 0, m_exitCode = 0, m_until = 0;
-    uint32_t m_signalHandler = 0, m_signalData = 0;
-    static constexpr unsigned c_signals = 32;
-    uint16_t m_queue[c_signals];
-    unsigned m_signals = 0, m_masked = 0;
-    bool m_awake = false;    // by a signal that does only that
-    bool m_forever = false;  // a sleep without an end
-    uint16_t m_lineSignal = 0, m_lineCount = 0;
-    Wait m_wait = Wait::Nothing;
-    bool m_trace = false, m_stopped = false, m_exited = false, m_event = false;
+    uint32_t m_calls = 0, m_instructions = 0, m_exitCode = 0;
+    uint16_t m_lineSignal = 0, m_lineCount = 0, m_lineOwner = 0;
+    bool m_shown = false, m_trace = false, m_stopped = false, m_exited = false, m_event = false;
     int m_lines = 240;
 
-    static constexpr unsigned c_blocks = 128, c_files = 16, c_paths = 32, c_tables = 32, c_pointers = 2, c_maps = 32;
+    static constexpr unsigned c_blocks = 128, c_files = 16, c_open = 48, c_modules = 32, c_tables = 32, c_pointers = 2, c_maps = 32;
     static constexpr uint32_t c_lineEvent = 0x10001;
     Block m_blocks[c_blocks];
     unsigned m_blockCount = 0;
     File m_files[c_files];
-    Path m_paths[c_paths];
+    Path m_open[c_open];
+    ModuleFile m_modules[c_modules];
+    Process m_self = {}, m_child = {};  // the child has no number when there is none
+    Process m_parents[c_depth];         // all of them wait
+    unsigned m_depth = 0;
+    uint16_t m_nextId = 0;
+    uint32_t m_loaded = 0;
+    uint8_t m_parameters[1024];
     Table m_tables[c_tables];
     Pointer m_pointers[c_pointers];
     Map m_maps[c_maps];
@@ -272,13 +318,11 @@ class System {
     Mount m_mount = Mount::None;
     bool m_streaming = false, m_slow = false;
     Play m_play = {};
-    uint16_t m_call = 0;      // the one that has to be made again
     uint32_t m_progress = 0;  // how far it is
     uint32_t m_track = 0;     // where the CD-i track starts, all other numbers count from there
     uint32_t m_size = 0;      // of the track, in sectors
     uint32_t m_block = 0;     // the sector that the drive has next
     uint32_t m_table = 0, m_tableSize = 0, m_cached = 0, m_searched = 0;
-    unsigned m_working = 1, m_execution = 1;  // the current directories
     Path m_boot = {};
     const char* m_program = nullptr;
     char m_volume[33] = {}, m_application[129] = {};

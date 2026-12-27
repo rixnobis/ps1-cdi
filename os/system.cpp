@@ -32,118 +32,48 @@ SOFTWARE.
 
 namespace cdi {
 
-namespace {
-
-uint32_t moduleCrc(uint32_t at, uint32_t size) {
-    uint32_t crc = 0xffffff;
-    while (size--) {
-        crc ^= Guest::get8(at++) << 16;
-        for (int i = 0; i < 8; i++) crc = (crc << 1) ^ ((crc & 0x800000) ? 0x800063 : 0);
-        crc &= 0xffffff;
-    }
-    return crc;
-}
-
-}  // namespace
-
 uint16_t System::load(const uint8_t* module, uint32_t size, const char* parameters) {
     reset();
-    m_module = allocate(size);
-    if (!m_module) return error::MemoryFull;
-    for (uint32_t i = 0; i < size; i++) Guest::put8(m_module + i, module[i]);
-    return start(size, parameters);
+    const uint32_t at = allocate(size, 0);
+    if (!at) return error::MemoryFull;
+    for (uint32_t i = 0; i < size; i++) Guest::put8(at + i, module[i]);
+    if (const Error e = addModules(at, size)) return e;
+    return begin(at, parameters);
+}
+
+// The first process, with the module at that address.
+uint16_t System::begin(uint32_t module, const char* parameters) {
+    uint32_t length = 0;
+    while (parameters[length] && length + 1 < sizeof(m_parameters)) {
+        m_parameters[length] = parameters[length];
+        length++;
+    }
+    m_parameters[length++] = '\r';
+    const Error e = start(m_self, module, 0, length);
+    m_cpu = m_self.cpu;
+    return e;
 }
 
 void System::reset() {
     m_cpu = {};
     m_calls = m_instructions = m_exitCode = 0;
-    m_signalHandler = 0;
-    m_signals = m_masked = m_lineSignal = 0;
-    m_awake = m_forever = false;
+    m_self = {};
+    m_self.id = 2;
+    m_self.working = m_self.execution = 1;
+    m_nextId = 3;
+    m_child.id = 0;
+    m_depth = 0;
+    for (auto& f : m_modules) f.at = 0;
+    m_boot.kind = Kind::Closed;
+    m_lineSignal = 0;
+    m_shown = false;
     m_play = {};
-    m_wait = Wait::Nothing;
     m_mount = Mount::None;
     m_stopped = m_exited = false;
     resetMemory();
     resetPaths();
     resetVideo();
     resetSound();
-}
-
-// Makes a process of the module at m_module.
-uint16_t System::start(uint32_t fileSize, const char* parameters) {
-    const uint32_t module = m_module;
-    auto be16 = [](uint32_t at) { return Guest::get16(at); };
-    auto be32 = [](uint32_t at) { return Guest::get32(at); };
-    if (fileSize < 0x48 || be16(module) != 0x4afc) return error::BadModuleId;
-    uint32_t parity = 0;
-    for (int i = 0; i < 0x30; i += 2) parity ^= be16(module + i);
-    if (parity != 0xffff) return error::BadModuleHeader;
-    const uint32_t size = be32(module + 4);
-    if (size > fileSize || size < 0x48) return error::BadModuleId;
-    if (moduleCrc(module, size) != 0x800fe3) return error::BadModuleCrc;
-    if (be16(module + 0x12) != 0x0101) return error::NonExecutable;
-
-#ifdef M68K_JIT
-    m68k::jit::reset(m_cpu);
-#endif
-
-    // The data area, the stack above it, and the parameters on top.
-    const uint32_t entry = be32(module + 0x30), data = be32(module + 0x38), stack = be32(module + 0x3c);
-    uint32_t length = 0;
-    while (parameters[length]) length++;
-    length++;  // a carriage return ends them
-    const uint32_t total = (data + stack + length + 256 + 15) & ~15;
-    const uint32_t base = allocate(total);
-    if (!base) return error::MemoryFull;
-    for (uint32_t i = 0; i < total; i += 2) Guest::put16(base + i, 0);
-
-    // Initialized data: where it goes, how much, the bytes.
-    const uint32_t init = be32(module + 0x40);
-    if (init) {
-        if (init > size - 8) return error::BadModuleHeader;
-        const uint32_t to = be32(module + init), count = be32(module + init + 4);
-        if (count > size - init - 8 || to > total || count > total - to) return error::BadModuleHeader;
-        for (uint32_t i = 0; i < count; i++) Guest::put8(base + to + i, Guest::get8(module + init + 8 + i));
-    }
-    // Pointers in it: first the ones into the module, then the ones into the
-    // data area. Each group has the upper half of its offsets, a count, and the
-    // lower halves; a long zero ends a table.
-    uint32_t refs = be32(module + 0x44);
-    if (refs) {
-        for (int table = 0; table < 2; table++) {
-            const uint32_t add = table ? base : m_module;
-            while (true) {
-                if (refs > size - 4) return error::BadModuleHeader;
-                const uint32_t high = be16(module + refs), count = be16(module + refs + 2);
-                refs += 4;
-                if (high == 0 && count == 0) break;
-                for (uint32_t i = 0; i < count; i++, refs += 2) {
-                    if (refs > size - 2) return error::BadModuleHeader;
-                    const uint32_t at = (high << 16) | be16(module + refs);
-                    if (at > total - 4 || (at & 1)) return error::BadModuleHeader;
-                    Guest::put32(base + at, Guest::get32(base + at) + add);
-                }
-            }
-        }
-    }
-
-    const uint32_t top = base + total, text = (top - length) & ~1;
-    for (uint32_t i = 0; i + 1 < length; i++) Guest::put8(text + i, parameters[i]);
-    Guest::put8(text + length - 1, '\r');
-
-    m_cpu.d[0] = 2;  // process
-    m_cpu.d[2] = 128;  // priority
-    m_cpu.d[3] = 3;  // paths
-    m_cpu.d[5] = length;
-    m_cpu.d[6] = total;
-    m_cpu.a[1] = top;
-    m_cpu.a[3] = m_module;
-    m_cpu.a[5] = text;
-    m_cpu.a[6] = base + 0x8000;  // so that signed offsets reach 64K
-    m_cpu.a[7] = text;
-    m_cpu.pc = m_module + entry;
-    return error::None;
 }
 
 void System::stop(const char* what) {
@@ -153,7 +83,7 @@ void System::stop(const char* what) {
     m_platform.note(line.c_str());
     line = {};
     line.text("  pc ").hex(m_cpu.at);
-    if (m_cpu.at - m_module < Guest::size) line.text(" (module + ").hex(m_cpu.at - m_module).text(")");
+    if (m_cpu.at - m_self.module < Guest::size) line.text(" (module + ").hex(m_cpu.at - m_self.module).text(")");
     line.text(", opcode ").hex(m_cpu.op, 4);
     m_platform.note(line.c_str());
     for (int half = 0; half < 4; half++) {
@@ -229,21 +159,21 @@ System::Status System::run(int32_t instructions) {
     if (m_stopped) return Status::Stopped;
     play();
     playMap();
-    if (m_wait == Wait::Until) {
-        const int32_t left = m_forever ? 0 : m_until - m_platform.ticks();
-        if (!signaled() && (m_forever || left > 0)) return Status::Waiting;
+    if (m_self.wait == Wait::Until) {
+        const int32_t left = m_self.forever ? 0 : m_self.until - m_platform.ticks();
+        if (!signaled() && (m_self.forever || left > 0)) return Status::Waiting;
         m_cpu.d[0] = left > 0 ? left : 0;
-        m_awake = false;
-        m_wait = Wait::Nothing;
+        m_self.awake = false;
+        m_self.wait = Wait::Nothing;
     }
-    if (m_wait == Wait::Event) {
+    if (m_self.wait == Wait::Event) {
         // A signal ends this too, and the value of the event is still a zero then.
         if (!m_event && !signaled()) return Status::Waiting;
         m_cpu.d[1] = m_event;
-        m_awake = false;
-        m_wait = Wait::Nothing;
+        m_self.awake = false;
+        m_self.wait = Wait::Nothing;
     }
-    if (m_wait == Wait::Boot) {
+    if (m_self.wait == Wait::Boot) {
         const Error e = boot();
         if (e == c_again) return Status::Waiting;
         if (e) {
@@ -251,13 +181,13 @@ System::Status System::run(int32_t instructions) {
             m_platform.note(Line<64>().text("Can't start a program from the disc: error ").dec(e).c_str());
             return Status::Stopped;
         }
-        m_wait = Wait::Nothing;
+        m_self.wait = Wait::Nothing;
     }
-    if (m_wait == Wait::Call) {
-        m_wait = Wait::Nothing;
-        finish(dispatch(m_call));
+    if (m_self.wait == Wait::Call) {
+        m_self.wait = Wait::Nothing;
+        finish(dispatch(m_self.call));
         if (m_stopped) return Status::Stopped;
-        if (m_wait != Wait::Nothing) return Status::Waiting;
+        if (m_self.wait != Wait::Nothing) return Status::Waiting;
     }
     while (instructions > 0) {
         intercept();
@@ -292,19 +222,20 @@ System::Status System::run(int32_t instructions) {
         m_cpu.pc += 2;
         m_calls++;
         if (m_trace) describe(code);
-        m_call = code;
+        m_self.call = code;
         m_progress = 0;
+        m_boot.kind = Kind::Closed;
         finish(dispatch(code));
         if (m_stopped) return Status::Stopped;
         if (m_exited) return Status::Exited;
-        if (m_wait != Wait::Nothing) return Status::Waiting;
+        if (m_self.wait != Wait::Nothing) return Status::Waiting;
     }
     return Status::Running;
 }
 
 void System::finish(uint16_t e) {
     if (e == c_again) {
-        m_wait = Wait::Call;
+        m_self.wait = Wait::Call;
         return;
     }
     if (e == c_restored) return;
@@ -319,11 +250,16 @@ uint16_t System::dispatch(uint16_t code) {
     auto& a = m_cpu.a;
     switch (code) {
         case call::Exit:
-            m_exited = true;
-            m_exitCode = d[1] & 0xffff;
-            return 0;
+            exit(d[1]);
+            return c_restored;
+        case call::Fork:
+            return fork();
+        case call::Wait:
+            return wait();
+        case call::Chain:
+            return chain();
         case call::ID:
-            d[0] = 2;
+            d[0] = m_self.id;
             d[1] = 0;
             d[2] = 128;
             return 0;
@@ -332,29 +268,34 @@ uint16_t System::dispatch(uint16_t code) {
         case call::Sleep:
             return sleep();
         case call::Icpt:
-            m_signalHandler = a[0];
-            m_signalData = a[6];
+            m_self.handler = a[0];
+            m_self.data = a[6];
             return 0;
         case call::Send:
-            // There is only this one process. Zero means all the others.
-            if ((d[0] & 0xffff) > 2 || (d[0] & 0xffff) == 1) return error::BadProcess;
-            if (d[0] & 0xffff) {
-                if (d[1] & 0xffff) {
-                    send(d[1]);
-                } else {
-                    m_exited = true;
-                    m_exitCode = 0;
-                }
+            if ((d[0] & 0xffff) == 0) {  // all but this one
+                for (unsigned i = 0; i < m_depth; i++) send(d[1], m_parents[i].id);
+                if (m_child.id) send(d[1], m_child.id);
+                return 0;
             }
-            return 0;
+            if (!process(d[0] & 0xffff)) return error::BadProcess;
+            if (d[1] & 0xffff) {
+                send(d[1], d[0]);
+                return 0;
+            }
+            if ((d[0] & 0xffff) != m_self.id) {
+                stop("one process kills another one");
+                return 0;
+            }
+            exit(0);
+            return c_restored;
         case call::SigMask:
             if (d[0]) return error::IllegalParameter;
             if (d[1] == 0) {
-                m_masked = 0;
+                m_self.masked = 0;
             } else if (d[1] == 1) {
-                m_masked++;
+                m_self.masked++;
             } else if (d[1] == 0xffffffff) {
-                if (m_masked) m_masked--;
+                if (m_self.masked) m_self.masked--;
             } else {
                 return error::IllegalParameter;
             }
@@ -387,7 +328,13 @@ uint16_t System::dispatch(uint16_t code) {
             }
             break;
         case call::Link:
-            return error::ModuleNotFound;
+            return link(false);
+        case call::Load:
+            return link(true);
+        case call::UnLink:
+            if (!fileOf(a[2])) return error::ModuleNotFound;
+            unlink(a[2]);
+            return 0;
         case call::Dup:
         case call::Create:
         case call::Open:
@@ -431,38 +378,48 @@ uint16_t System::time() {
 
 uint16_t System::sleep() {
     auto& d = m_cpu.d;
-    m_masked = 0;
+    if (alone()) return 0;
+    m_self.masked = 0;
     uint32_t ticks = d[0];
-    m_forever = ticks == 0;
+    m_self.forever = ticks == 0;
     if (ticks & 0x80000000) {  // 256ths of a second
         ticks &= 0x7fffffff;
         ticks = ticks / 256 * 100 + (ticks % 256 * 100 + 255) / 256;
     }
     if (signaled()) {
-        m_awake = false;
+        m_self.awake = false;
         return 0;
     }
-    if (m_forever && !m_play.path && !m_output.map && !m_lineSignal && !m_pointers[0].signal && !m_pointers[1].signal) {
+    if (m_self.forever && !m_play.path && !m_output.map && !m_lineSignal && !m_pointers[0].signal && !m_pointers[1].signal) {
         stop("F$Sleep with no end, and nothing can wake the program up");
         return 0;
     }
-    m_until = m_platform.ticks() + ticks;
-    m_wait = Wait::Until;
+    m_self.until = m_platform.ticks() + ticks;
+    m_self.wait = Wait::Until;
     return 0;
 }
 
-void System::send(uint16_t signal) {
+// Whether a process stops its own work while a child of it has not started. That one would run then.
+bool System::alone() {
+    if (!m_child.id) return false;
+    stop("a parent goes on while its child should run");
+    return true;
+}
+
+void System::send(uint16_t signal, uint16_t to) {
     if (!signal) return;  // in the blocks of the drivers that is none
+    Process* const p = process(to);
+    if (!p) return;
     if (m_trace) m_platform.note(Line<32>().text("signal ").dec(signal).c_str());
     if (signal == 1) {
-        m_awake = true;
+        p->awake = true;
         return;
     }
-    if (m_signals == c_signals) {
+    if (p->signals == c_signals) {
         stop("too many signals that the program doesn't take");
         return;
     }
-    m_queue[m_signals++] = signal;
+    p->queue[p->signals++] = signal;
 }
 
 // What a signal takes on the program's stack: d0 to d7, a0 to a6, pc, the
@@ -472,13 +429,12 @@ constexpr uint32_t c_frame = 70, c_mark = 0x53696721;
 
 // Has the program's routine called for the first signal in the queue.
 void System::intercept() {
-    if (!m_signals || m_masked) return;
-    const uint16_t signal = m_queue[0];
-    m_signals--;
-    for (unsigned i = 0; i < m_signals; i++) m_queue[i] = m_queue[i + 1];
-    if (!m_signalHandler) {
-        m_exited = true;
-        m_exitCode = signal;
+    if (!m_self.signals || m_self.masked) return;
+    const uint16_t signal = m_self.queue[0];
+    m_self.signals--;
+    for (unsigned i = 0; i < m_self.signals; i++) m_self.queue[i] = m_self.queue[i + 1];
+    if (!m_self.handler) {
+        exit(signal);
         return;
     }
     const uint32_t at = m_cpu.a[7] - c_frame;
@@ -493,11 +449,11 @@ void System::intercept() {
     Guest::put32(at + 60, m_cpu.pc);
     Guest::put16(at + 64, flags);
     Guest::put32(at + 66, c_mark);
-    m_masked = 1;
+    m_self.masked = 1;
     m_cpu.a[7] = at;
     m_cpu.d[1] = signal;
-    m_cpu.a[6] = m_signalData;
-    m_cpu.pc = m_signalHandler;
+    m_cpu.a[6] = m_self.data;
+    m_cpu.pc = m_self.handler;
 }
 
 uint16_t System::returnFromIntercept() {
@@ -511,7 +467,7 @@ uint16_t System::returnFromIntercept() {
     m_cpu.pc = Guest::get32(at + 60);
     m_cpu.ccr(Guest::get16(at + 64));
     m_cpu.a[7] = at + c_frame;
-    m_masked = 0;
+    m_self.masked = 0;
     return c_restored;
 }
 

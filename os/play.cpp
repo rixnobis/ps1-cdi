@@ -65,6 +65,7 @@ uint16_t System::startPlay(Path& p) {
     m_play = {};
     m_play.path = &p;
     m_play.control = block;
+    m_play.owner = m_self.id;
     m_play.sector = p.start + n + p.foreign;
     p.foreign = 0;
     return 0;
@@ -121,7 +122,7 @@ void System::playSector(const uint8_t* s) {
         return;
     }
     Guest::put16(at + PCB_Stat, submode);
-    if (tell) send(Guest::get16(at + PCB_Sig));
+    if (tell) send(Guest::get16(at + PCB_Sig), m_play.owner);
 }
 
 // To the buffer that is next for this kind and channel, if there is one.
@@ -159,7 +160,7 @@ bool System::store(const uint8_t* s, uint32_t channel, uint32_t submode) {
     if (count >= Guest::get32(b + PCL_BufSz) * size) {
         Guest::put8(b + PCL_Ctrl, Guest::get8(b + PCL_Ctrl) | 1);
         Guest::put32(list + channel * 4, Guest::get32(b + PCL_Nxt));
-        send(Guest::get16(b + PCL_Sig));
+        send(Guest::get16(b + PCL_Sig), m_play.owner);
     }
     return true;
 }
@@ -168,7 +169,7 @@ void System::endPlay(uint16_t e, uint32_t submode) {
     const uint32_t at = m_play.control;
     m_play.path = nullptr;
     Guest::put16(at + PCB_Stat, submode | c_finished | (e ? c_failed : 0));
-    send(Guest::get16(at + PCB_Sig));
+    send(Guest::get16(at + PCB_Sig), m_play.owner);
     if (e) {
         Guest::put16(at + PCB_Sig, e);
         if (m_trace) m_platform.note(Line<48>().text("  the play ended with error ").dec(e).c_str());

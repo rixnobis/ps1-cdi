@@ -7,17 +7,17 @@ M68K = m68k-linux-gnu-
 	python3 ../tools/mkmodule.py $*.bin $@
 	rm $*.o $*.bin
 
-# The same with its picture in a file on the disc.
-foxdisc.mod: fox.s fox.rl7 ../tools/mkmodule.py
-	$(M68K)as -m68000 --defsym DISC=1 -o foxdisc.o fox.s
-	$(M68K)objcopy -O binary -j .text foxdisc.o foxdisc.bin
-	python3 ../tools/mkmodule.py foxdisc.bin $@
-	rm foxdisc.o foxdisc.bin
+# The same with its picture in a file on the disc, and two processes that take turns.
+foxdisc.mod family.mod white.mod: fox.s fox.pal fox.top ../tools/mkmodule.py
+	$(M68K)as -m68000 --defsym DISC=1 --defsym $(if $(filter foxdisc.mod,$@),ALONE,$(if $(filter white.mod,$@),WHITE,FAMILY))=1 -o $@.o fox.s
+	$(M68K)objcopy -O binary -j .text $@.o $@.bin
+	python3 ../tools/mkmodule.py $@.bin $@
+	rm $@.o $@.bin
 
 # The picture of fox.s. This one needs numpy and Pillow for Python too.
 fox.mod: fox.rl7
 fox.rl7: fox.py
 	python3 fox.py .
 
-all: hello.mod fox.mod files.mod play.mod song.mod maps.mod foxdisc.mod aurora.mod scenes.mod iris.mod
+all: hello.mod fox.mod files.mod play.mod song.mod maps.mod foxdisc.mod family.mod white.mod aurora.mod scenes.mod iris.mod
 .PHONY: all

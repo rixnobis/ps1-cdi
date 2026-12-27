@@ -34,7 +34,11 @@ namespace cdi {
 namespace call {
 enum : uint16_t {
     Link = 0x00,
+    Load = 0x01,
     UnLink = 0x02,
+    Fork = 0x03,
+    Wait = 0x04,
+    Chain = 0x05,
     Exit = 0x06,
     Send = 0x08,
     Icpt = 0x09,
@@ -117,6 +121,7 @@ enum : uint16_t {
     FileExists = 218,
     ModuleNotFound = 221,
     IllegalParameter = 225,
+    NoChild = 226,
     BadModuleCrc = 232,
     NonExecutable = 234,
     BadModuleHeader = 236,

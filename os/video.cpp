@@ -54,7 +54,7 @@ void System::resetVideo() {
     // A program that never loads the display parameters gets plain pixels.
     for (auto& p : m_display.plane) p.hold = p.repeat = 1;
     m_event = false;
-    for (auto& p : m_pointers) p = {384, 280, 0, 0, 0, 0};
+    for (auto& p : m_pointers) p = {384, 280, 0, 0, 0, 0, 0};
 }
 
 System::Table* System::table(uint32_t id, bool lines) {
@@ -206,6 +206,7 @@ uint16_t System::displayControl() {
                 if (!t && (d[3 + i] & 0xffff)) return error::IllegalParameter;
                 m_display.plane[i].field = t ? t->at : 0;
                 m_display.plane[i].fieldCount = t ? t->count + 1 : 0;
+                if (t) m_shown = true;
             }
             return 0;
         case DC_Intl:
@@ -217,6 +218,7 @@ uint16_t System::displayControl() {
         case DC_SSig:
             m_lineSignal = d[3];
             m_lineCount = d[4];
+            m_lineOwner = m_self.id;
             return 0;
         case DC_Relea:
             m_lineSignal = 0;
@@ -255,6 +257,7 @@ uint16_t System::pointer(Path& path, bool set) {
     }
     if (set && (function == PT_SSig || function == PT_Relea)) {
         p.signal = function == PT_SSig ? d[3] : 0;
+        p.owner = m_self.id;
         return 0;
     }
     stopAt("SS_PT", function);
@@ -273,7 +276,7 @@ void System::field(Display::Sink& sink) {
         const uint32_t before = p.buttons;
         p.buttons = m_platform.pointer(i, dx, dy);
         if (p.signal && (dx || dy || p.buttons != before)) {
-            send(p.signal);
+            send(p.signal, p.owner);
             p.signal = 0;
         }
         // Within the full screen, in high resolution.
@@ -287,7 +290,7 @@ void System::field(Display::Sink& sink) {
     if (shown() && m_display.run(m_lines, 384, sink)) {
         m_event = true;
         if (m_lineSignal && m_lineCount-- == 0) {
-            send(m_lineSignal);
+            send(m_lineSignal, m_lineOwner);
             m_lineSignal = 0;
         }
     }
@@ -326,13 +329,14 @@ uint16_t System::event() {
                 stop("a wait for a value that line_event never has");
                 return 0;
             }
+            if (alone()) return 0;
             m_event = false;
             if (signaled()) {
-                m_awake = false;
+                m_self.awake = false;
                 d[1] = 0;
                 return 0;
             }
-            m_wait = Wait::Event;
+            m_self.wait = Wait::Event;
             return 0;
         }
     }

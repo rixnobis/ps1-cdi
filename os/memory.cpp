@@ -35,7 +35,7 @@ void System::resetMemory() {
     m_blockCount = 1;
 }
 
-uint32_t System::allocate(uint32_t size) {
+uint32_t System::allocate(uint32_t size, uint16_t owner) {
     if (size == 0 || size > Guest::size) return 0;
     size = (size + 15) & ~15;
     for (unsigned i = 0; i < m_blockCount; i++) {
@@ -48,6 +48,7 @@ uint32_t System::allocate(uint32_t size) {
             b.size = size;
         }
         b.used = true;
+        b.owner = owner;
         return b.at;
     }
     return 0;
@@ -76,6 +77,29 @@ bool System::release(uint32_t at) {
         return true;
     }
     return false;
+}
+
+// All that a process has, when it ends, and with that the tables and maps in it.
+void System::releaseAll(uint16_t owner) {
+    for (unsigned i = 0; i < m_blockCount;) {
+        const Block& b = m_blocks[i];
+        if (!b.used || b.owner != owner) {
+            i++;
+            continue;
+        }
+        for (auto& t : m_tables) {
+            if (t.at != b.at) continue;
+            for (auto& p : m_display.plane) {
+                if (p.field == t.at) p.field = 0;
+            }
+            t = {};
+        }
+        for (auto& m : m_maps) {
+            if (m.at == b.at) m = {};
+        }
+        release(b.at);
+        i = 0;
+    }
 }
 
 }  // namespace cdi

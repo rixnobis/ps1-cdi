@@ -129,10 +129,8 @@ struct Console final : cdi::Platform {
     }
     void note(const char* line) override {
         ramsyscall_printf("[%s]\n", line);
-        if (!m_quiet) {
-            for (; *line; line++) s_terminal.put(*line);
-            s_terminal.put('\n');
-        }
+        for (; *line; line++) s_terminal.put(*line);
+        s_terminal.put('\n');
     }
     uint32_t ticks() override {
         const uint32_t now = scanlines();
@@ -177,7 +175,6 @@ struct Console final : cdi::Platform {
 #endif
     void sound(const uint8_t* groups, uint8_t coding) override { s_sound.sector(groups, coding); }
     void silence() override { s_sound.stop(); }
-    bool m_quiet = true;
 } s_console;
 
 // The registers are in the scratchpad.
@@ -187,7 +184,7 @@ video::Renderer s_renderer(g_app.gpu());
 class MainScene final : public psyqo::Scene {
     void start(StartReason) override;
     void frame() override;
-    bool m_done = false;
+    bool m_done = false, m_stopped = false;
 };
 
 MainScene s_scene;
@@ -244,7 +241,6 @@ void MainScene::start(StartReason) {
     s_system.trace(true);
 #endif
 #ifdef DISC
-    s_console.m_quiet = false;
 #ifndef TRACK
     s_drive.reset();
 #endif
@@ -255,8 +251,7 @@ void MainScene::start(StartReason) {
 #endif
 #else
     if (const uint16_t e = s_system.load(c_module, sizeof(c_module))) {
-        s_console.m_quiet = false;
-        s_console.note(cdi::Line<64>().text("Not a program module: error ").dec(e).c_str());
+            s_console.note(cdi::Line<64>().text("Not a program module: error ").dec(e).c_str());
         m_done = true;
     }
 #endif
@@ -302,7 +297,8 @@ void MainScene::frame() {
                                .c_str());
             m_done = true;
         } else if (status == cdi::System::Status::Stopped) {
-            m_done = true;
+            m_done = m_stopped = true;
+            s_sound.stop();
 #if defined(STATS) && defined(DISC)
             const auto& t = s_drive.stats;
             ramsyscall_printf("drive: %u sectors, %u seeks, %u pauses, %u errors, %u strays, disc kind %u%s\n", t.sectors, t.seeks,
@@ -310,7 +306,7 @@ void MainScene::frame() {
 #endif
         }
     }
-    if (s_system.shown()) {
+    if (s_system.shown() && !m_stopped) {  // why it stopped can be read then
         const uint32_t began = scanlines();
         s_renderer.begin();
         s_system.field(s_renderer);

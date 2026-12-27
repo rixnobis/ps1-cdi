@@ -48,8 +48,12 @@ constexpr uint32_t c_channels = 14;  // where the options of a disc path have th
 }  // namespace
 
 void System::resetPaths() {
-    for (auto& p : m_paths) p = {};
-    for (int i = 0; i < 3; i++) m_paths[i] = {Kind::Terminal, c_read | c_write, 0, 0};
+    for (auto& p : m_open) p = {};
+    for (auto& n : m_self.path) n = c_closed;
+    m_open[0].kind = Kind::Terminal;
+    m_open[0].mode = c_read | c_write;
+    m_open[0].links = 3;
+    for (int i = 0; i < 3; i++) m_self.path[i] = 0;
     for (auto& f : m_files) f = {};
 
     // The configuration status descriptor, which programs read to find the
@@ -63,7 +67,7 @@ void System::resetPaths() {
     f.used = true;
     for (int i = 0; i < 3; i++) f.name[i] = "csd"[i];
     f.room = 256;
-    f.at = allocate(f.room);
+    f.at = allocate(f.room, 0);
     if (!f.at) return;
     for (const char* part : csd) {
         while (*part) Guest::put8(f.at + f.size++, *part++);
@@ -72,8 +76,30 @@ void System::resetPaths() {
 
 System::Path* System::path() {
     const uint32_t n = m_cpu.d[0] & 0xffff;
-    if (n >= c_paths || m_paths[n].kind == Kind::Closed) return nullptr;
-    return &m_paths[n];
+    if (n >= c_paths || m_self.path[n] == c_closed) return nullptr;
+    return &m_open[m_self.path[n]];
+}
+
+// One number less for something open.
+void System::close(uint8_t n) {
+    Path& p = m_open[n];
+    if (--p.links) return;
+    if (m_play.path == &p) {
+        m_play.path = nullptr;
+        if (!mapHeard()) m_platform.silence();
+    }
+    p.kind = Kind::Closed;
+}
+
+// The number of a path for something open, or -1.
+int System::openPath(uint8_t open) {
+    for (unsigned i = 0; i < c_paths; i++) {
+        if (m_self.path[i] != c_closed) continue;
+        m_self.path[i] = open;
+        m_open[open].links++;
+        return i;
+    }
+    return -1;
 }
 
 bool System::pathName(uint32_t at, char* out, unsigned size, uint32_t* end) const {
@@ -104,7 +130,7 @@ bool System::grow(File& file, uint32_t size) {
         if (f.used && &f != &file) total += f.size;
     }
     if (total > c_nvrSize) return false;
-    const uint32_t room = (size + 255) & ~255, at = allocate(room);
+    const uint32_t room = (size + 255) & ~255, at = allocate(room, 0);
     if (!at) return false;
     for (uint32_t i = 0; i < room; i += 2) Guest::put16(at + i, i < file.size ? Guest::get16(file.at + i) : 0);
     if (file.at) release(file.at);
@@ -130,17 +156,15 @@ uint16_t System::callPath(uint16_t code) {
     if (!p) return error::BadPath;
     switch (code) {
         case call::Close:
-            if (m_play.path == p) m_play.path = nullptr;
-            p->kind = Kind::Closed;
+            close(p - m_open);
+            m_self.path[m_cpu.d[0] & 0xffff] = c_closed;
             return 0;
-        case call::Dup:
-            for (unsigned i = 0; i < c_paths; i++) {
-                if (m_paths[i].kind != Kind::Closed) continue;
-                m_paths[i] = *p;
-                m_cpu.d[0] = i;
-                return 0;
-            }
-            return error::PathTableFull;
+        case call::Dup: {
+            const int n = openPath(p - m_open);
+            if (n < 0) return error::PathTableFull;
+            m_cpu.d[0] = n;
+            return 0;
+        }
         case call::Read:
             return read(false);
         case call::ReadLn:
@@ -201,10 +225,16 @@ uint16_t System::open(bool create) {
         if (!onDisc(name)) return error::PathNotFound;
         if (const Error e = openDisc(name, mode, fresh)) return e;
     }
-    for (unsigned i = 0; i < c_paths; i++) {
-        if (m_paths[i].kind != Kind::Closed) continue;
-        m_paths[i] = fresh;
-        m_cpu.d[0] = i;
+    for (unsigned i = 0; i < c_open; i++) {
+        if (m_open[i].kind != Kind::Closed) continue;
+        m_open[i] = fresh;
+        m_open[i].links = 0;
+        const int n = openPath(i);
+        if (n < 0) {
+            m_open[i].kind = Kind::Closed;
+            break;
+        }
+        m_cpu.d[0] = n;
         m_cpu.a[0] = end;
         return 0;
     }

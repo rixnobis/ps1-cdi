@@ -23,6 +23,8 @@ It is early. What works today, checked on a SCPH-1001 if not said otherwise:
   console this ran with the track in memory, from the drive only in PCSX-Redux;
 - the ADPCM sound that a program plays that way or out of its memory (sound maps, `SS_SM` and `SS_SD`), at 37800 and 18900 Hz, with 4 and 8 bits, stereo and mono (`tests/song.s`). The
   sound chip's voices take the same kind of data in another order, so nothing is decoded;
+- a second process that shows something while the first one waits for it (`F$Fork`, `F$Wait`, `F$Chain`), and program modules by
+  their names (`F$Load`, `F$Link`). Two foxes take turns that way (`tests/family.py`). Processes that run at the same time are not there;
 - signals, and a routine of the program that takes them;
 - memory, time, sleep, the terminal (text on the screen and on the debug output), and files in `/nvr`, which are kept
   in memory and lost at power-off;
@@ -105,6 +107,16 @@ The same code runs on a PC, and takes a module or a disc image:
 make -C ps1-cdi/host
 ps1-cdi/host/out/run -v ps1-cdi/tests/hello.mod
 ```
+
+A disc that has the CD-i track itself, as one for a player has, doesn't start a PlayStation. In PCSX-Redux the loader can be started
+from outside then, made with `DISC=1`:
+
+```
+pcsx-redux -iso disc.cue -loadexe ps1/cdi.ps-exe -run
+```
+
+The `.cue` has to say `MODE2/2352` for the track. When a program wants something that is not there, the loader stops, and
+the first lines on the screen say what: the name of the system call with its numbers, or the group and number of a function.
 
 ## Layout
 

@@ -115,7 +115,7 @@ void System::endOutput() {
     m_output.map = nullptr;
     const uint32_t status = m_output.status;
     Guest::put16(status, 1);
-    send(Guest::get16(status + 2));
+    send(Guest::get16(status + 2), m_output.owner);
 }
 
 uint16_t System::outputMap() {
@@ -133,6 +133,7 @@ uint16_t System::outputMap() {
     m_output.map = m;
     m_output.coding = m->coding;
     m_output.status = status;
+    m_output.owner = m_self.id;
     m_output.sector = m->loops ? m->first : 0;
     m_output.loops = m->loops;
     Guest::put16(m->at + SMD_LCntr, m->loops);
