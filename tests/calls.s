@@ -318,6 +318,22 @@ start:  cmp.b   #'c',(%a5)              | a child of this one
         os      0x8e
         want    225, "there is no row 10"
 
+| MOVE from CCR, which programs have to take instead of the one from SR. The assembler doesn't know it for this CPU.
+        moveq   #-1,%d3
+        move.w  #0x1b,%ccr
+        .word   0x42c3                  | MOVE.W CCR,D3
+        equal   %d3, 0xffff001b, "MOVE from CCR"
+        moveq   #0,%d3
+        moveq   #1,%d4
+        sub.l   %d4,%d3                 | borrows: X, N and C
+        .word   0x42c4                  | MOVE.W CCR,D4
+        equal   %d4, 0x19, "after a subtraction"
+        clr.l   (buffer,%a6)
+        moveq   #0,%d4
+        .word   0x42ee, buffer          | MOVE.W CCR,(buffer,A6)
+        move.l  (buffer,%a6),%d3
+        equal   %d3, 0x00140000, "to memory"
+
 | The system globals, by F$SetSys and by the pointer at the start of memory.
         moveq   #0x3c,%d0               | D_ModDir
         move.l  #0x80000004,%d1

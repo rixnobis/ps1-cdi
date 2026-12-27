@@ -593,6 +593,8 @@ struct Core {
         switch ((op >> 6) & 0x3f) {
             case 0x03:  // MOVE from SR
                 return write<2>(mode, (uint32_t)s.system << 8 | s.ccr());
+            case 0x0b:  // MOVE from CCR, which a 68000 has not, but a player
+                return write<2>(mode, s.ccr());
             case 0x13:  // MOVE to CCR
                 return s.ccr(read<2>(mode));
             case 0x1b:  // MOVE to SR

@@ -231,7 +231,7 @@ start:  moveq   #15,%d0
 
 | After a function: compares the flags, d0 and d1 with what follows the call, and prints the text behind that. For the
 | flags -1 is an error: C, and the low word of d1 has the number.
-keep:   move.w  %sr,%d7
+keep:   .word   0x42c7                  | MOVE.W CCR,D7
         movea.l (%sp)+,%a5
         movem.l %d0-%d1/%a0,-(%sp)
         moveq   #0,%d6
