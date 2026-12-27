@@ -26,8 +26,7 @@ SOFTWARE.
 
 // The video device: I$SetStt with SS_DC (display control) and SS_GC (graphics
 // cursor), and the pointing devices, SS_PT. What the functions do is in the
-// Green Book, chapter VII.2.3. It does not give their numbers; the ones
-// that TwBurn/cdi-debugcontrol's program passes agree with these.
+// Green Book, chapter VII.2.3. It does not give their numbers.
 
 #include "os/system.hh"
 #include "os/text.hh"
@@ -36,7 +35,9 @@ namespace cdi {
 
 namespace {
 
-// Every group counts up from zero.
+// Every group counts up from zero. The numbers were looked up in a list of interface numbers. A running
+// program has passed these: DC 0, 2, 4, 6, 10, 12 to 17, 19, 28; GC 0 to 6; PT 0, 1, 3, 4. The others,
+// DC 1, 3, 5, 7 to 9, 11, 18, 27 and PT 2, are only from the list.
 enum {
     DC_CrFCT, DC_RdFCT, DC_WrFCT, DC_RdFI, DC_WrFI, DC_DlFCT, DC_CrLCT, DC_RdLCT, DC_WrLCT, DC_RdLI,
     DC_WrLI, DC_DlLCT, DC_FLnk, DC_LLnk, DC_Exec, DC_Intl, DC_NOP, DC_SSig, DC_Relea, DC_SetCmp,

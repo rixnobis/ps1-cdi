@@ -33,6 +33,8 @@ namespace cdi {
 
 namespace {
 
+// The numbers were looked up in a list of interface numbers. A running program has passed SM_Creat and
+// SM_Info, the others are only from the list.
 enum { SM_Creat, SM_Out, SM_Off, SM_Cncl, SM_Close };
 enum { SM_Info, SM_Stat };
 enum { SD_MMix, SD_SMix, SD_Loop };

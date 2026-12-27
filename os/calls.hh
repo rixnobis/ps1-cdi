@@ -98,7 +98,9 @@ enum : uint16_t {
 };
 }
 
-// Codes of I$GetStt and I$SetStt, in d1.w.
+// Codes of I$GetStt and I$SetStt, in d1.w. The ones up to 3Bh are in cdi-sdk's os9.h. The others were
+// looked up in a list of interface numbers: a running program has passed SC, GC, DC and PT, the rest
+// (SD, Free, DM, RG, DP, DR, CO) are only from the list.
 namespace stat {
 enum : uint16_t {
     Opt = 0x00,

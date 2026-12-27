@@ -36,6 +36,9 @@ namespace cdi {
 
 namespace {
 
+// The numbers count up from zero in this order. The manual doesn't give them, and all of them are only
+// from a list of interface numbers: no log has shown a program calling the module yet, and tests/cio.s
+// has the same numbers as this.
 enum Function : uint8_t {
     Fopen, Fdopen, Freopen, Setbuf, Fseek, Rewind, Fread, Gets, Fgets, Getc, Ungetc, Getw,
     Printf, Fprintf, Sprintf, Fwrite, Puts, Fputs, Putc, Putw, Fflush, Fclose, Ftell, Errmsg,

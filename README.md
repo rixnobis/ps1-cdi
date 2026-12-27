@@ -160,3 +160,7 @@ says every two seconds what the time went to, in scanlines.
 
 The system calls follow the OS-9/68000 Technical Manual as cdi-sdk's headers give it, and the CD-i Full Functional
 Specification (the "Green Book", May 1994). Values that come from neither are marked in the code.
+
+The books have no numbers for the functions of the video and sound devices and of the C library module. Those were looked up
+in lists of interface numbers. The comments at the tables in `os/calls.hh`, `os/video.cpp`, `os/sound.cpp` and `os/library.cpp`
+say which ones a running program has passed, and which are only from a list. For the C library module, that is all of them so far.
