@@ -230,8 +230,7 @@ uint16_t System::setSound(bool data) {
                 return 0;
             }
         }
-        stopAt("SS_SD", function);
-        return 0;
+        return without("SS_SD", function);
     }
     switch (function) {
         case SM_Creat:

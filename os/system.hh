@@ -61,11 +61,16 @@ struct Platform {
     virtual const uint8_t* sector() { return nullptr; }
     virtual void next() {}
     virtual bool driveFailed() { return true; }
+    // What the matter is then, in words. Makes notes of it.
+    virtual void driveTrouble() {}
 
     // A sector of sound to be heard after the ones before: 18 groups of 128 bytes, and
     // the byte of its subheader that says what kind. silence() ends it at once.
     virtual void sound(const uint8_t*, uint8_t coding) {}
     virtual void silence() {}
+    // How much quieter it gets on its way from left to left, left to right, right to right and right
+    // to left, from the highest byte down: decibels, and from 128 on nothing is heard.
+    virtual void attenuation(uint32_t) {}
 };
 
 class System {
@@ -213,13 +218,14 @@ class System {
     bool pathName(uint32_t at, char* out, unsigned size, uint32_t* end) const;
 
     // disc.cpp
-    enum class Mount : uint8_t { None, Look, Search, Label, Table, Done };
+    enum class Mount : uint8_t { None, Look, LookBehind, Search, Label, Table, Done };
     static constexpr Error c_again = 0xffff;  // the call has to be made again in the next field
     static constexpr uint32_t c_subheader = 4, c_data = 12;
     const uint8_t* sector(uint32_t block, bool slow = false);
     void pass();
     Error notYet();
     Error mount();
+    void noteStart(const uint8_t* data);
     Error boot();
     const uint8_t* directory(unsigned number) const;
     Error find(const char* name, unsigned from, Path& path, unsigned& number);
@@ -275,6 +281,8 @@ class System {
     Error pointer(Path&, bool set);
     Error event();
     void stopAt(const char* group, uint32_t function);
+    // For what can be left out: says so once for each, and the program goes on.
+    Error without(const char* name, uint32_t function = 0xffff);
 
     Error time();
     Error sleep();
@@ -314,6 +322,10 @@ class System {
     Map m_maps[c_maps];
     Output m_output = {};
     Display m_display;
+    struct {
+        const char* name;
+        uint32_t function;
+    } m_without[24] = {};
 
     Mount m_mount = Mount::None;
     bool m_streaming = false, m_slow = false;

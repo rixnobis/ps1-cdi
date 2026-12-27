@@ -153,16 +153,13 @@ void Sound::start(uint8_t coding) {
     for (unsigned v = 0; v < all; v++) {
         const uint32_t ring = (c_ring + v % count * c_blocks * c_blockSize) / 8;
         volatile SPUVoice& voice = SPU_VOICES[v];
-        const bool right = v % m_channels;
-        const uint16_t volume = v < count ? 0x3fff : 0x4001;  // that one is below zero
-        voice.volumeLeft = right ? 0 : volume;
-        voice.volumeRight = right || m_channels == 1 ? volume : 0;
         voice.sampleRate = (half ? c_halfRate : c_fullRate) / 100;
         voice.sampleStartAddr = ring;
         voice.sampleRepeatAddr = ring;
         voice.adsrLo = 0x000f;  // at once, and it stays
         voice.adsrHi = 0;
     }
+    volumes();
     SPU_VOL_MAIN_LEFT = VOLUME;
     SPU_VOL_MAIN_RIGHT = VOLUME;
     SPU_CTRL &= ~0x40;
@@ -172,6 +169,33 @@ void Sound::start(uint8_t coding) {
     m_line = COUNTERS[1].value;
     SPU_CTRL |= 0x40;
     m_playing = true;
+}
+
+void Sound::attenuation(uint32_t values) {
+    for (unsigned i = 0; i < 4; i++, values <<= 8) {
+        uint32_t level = 0x3fff << 12;
+        const uint32_t decibels = values >> 24;
+        for (uint32_t n = 0; n < decibels; n++) level = level / 4096 * 3651 + level % 4096 * 3651 / 4096;
+        m_level[i] = decibels & 0x80 ? 0 : level >> 12;
+    }
+    if (m_playing) volumes();
+}
+
+// A mono sound comes in on both sides.
+void Sound::volumes() {
+    auto sum = [](uint32_t a, uint32_t b) { return a + b > 0x3fff ? 0x3fff : a + b; };
+    const unsigned count = m_channels * m_parts;
+    for (unsigned v = 0; v < (m_filter ? 2 * count : count); v++) {
+        const bool right = v % m_channels;
+        uint32_t l = m_level[right ? 3 : 0], r = m_level[right ? 2 : 1];
+        if (m_channels == 1) {
+            l = sum(l, m_level[3]);
+            r = sum(r, m_level[2]);
+        }
+        // The ones after `count` are below zero.
+        SPU_VOICES[v].volumeLeft = v < count ? l : -l & 0x7fff;
+        SPU_VOICES[v].volumeRight = v < count ? r : -r & 0x7fff;
+    }
 }
 
 void Sound::stop() {

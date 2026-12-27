@@ -103,6 +103,14 @@ uint16_t System::notYet() {
     return error::ReadError;
 }
 
+// For somebody who wonders what is on that disc.
+void System::noteStart(const uint8_t* s) {
+    Line<64> line;
+    line.text("A label should be here:");
+    for (int i = 0; i < 8; i++) line.put(' ').hex(s[i], 2);
+    m_platform.note(line.c_str());
+}
+
 // Finds the track, and reads what is needed to open a file.
 uint16_t System::mount() {
     const uint8_t* s;
@@ -117,9 +125,23 @@ uint16_t System::mount() {
                 m_tableSize = le32(s + 166);
                 m_progress = 0;
                 m_mount = Mount::Search;
-            } else {
+            } else if (starts(s + 1, "CD-I ")) {
                 m_mount = Mount::Label;
+            } else {
+                noteStart(s);
+                m_mount = Mount::LookBehind;
             }
+            return mount();
+        case Mount::LookBehind:
+            // An image of the disc may have the two seconds in front of the track too.
+            if (!(s = sector(c_label + 150))) return m_platform.driveFailed() ? (Error)error::WrongType : c_again;
+            if (!starts(s + c_data + 1, "CD-I ")) {
+                noteStart(s + c_data);
+                return error::WrongType;
+            }
+            m_track = 150;
+            m_streaming = false;
+            m_mount = Mount::Label;
             return mount();
         case Mount::Search:
             for (; m_progress < m_tableSize / c_block; m_progress++) {
@@ -139,8 +161,13 @@ uint16_t System::mount() {
             if (!(s = sector(c_label))) return notYet();
             s += c_data;
             if (s[0] != 1 || !starts(s + 1, "CD-I ")) return error::WrongType;
+            // Every sector of a disc says there what it is.
+            if (!s[c_subheader + 2 - (int)c_data]) m_platform.note("This image has no subheaders: no sound, no films.");
             trimmed(m_volume, s + 40);
             trimmed(m_application, s + 574);
+            for (char& c : m_application) {
+                if (c == ' ' || c == ';') c = 0;  // a version number, or anything else behind the name
+            }
             m_size = be32(s + 84);
             m_tableSize = be32(s + 136);
             m_table = be32(s + 148);

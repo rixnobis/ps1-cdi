@@ -48,6 +48,8 @@ class Sound {
     // 18 groups of 128 bytes, and the byte for the kind of sound from the subheader.
     void sector(const uint8_t* groups, uint8_t coding);
     void stop();
+    // See cdi::Platform.
+    void attenuation(uint32_t values);
     // Has to be called in every field.
     void field();
 
@@ -61,6 +63,7 @@ class Sound {
     static constexpr unsigned c_quiet = 96;
 
     void clock();
+    void volumes();
     void start(uint8_t coding);
     void write(unsigned voice, unsigned at, unsigned count, const uint32_t* blocks);
     void quiet(unsigned until);
@@ -70,6 +73,7 @@ class Sound {
 
     bool m_playing = false;
     uint8_t m_coding = 0;
+    uint16_t m_level[4] = {0x3fff, 0, 0x3fff, 0};  // left to left, left to right, right to right, right to left
     // How far ahead of the voices the first sector goes: 59 milliseconds. A sector comes up to
     // a field late, and the program or the picture may take longer than one.
     unsigned m_lead = 0;

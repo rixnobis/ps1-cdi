@@ -72,7 +72,7 @@ from what the decoder on a PC makes of them, after the best short filter for the
 notes, most at 18900 Hz: 1 dB at 2 to 4 kHz, 4 dB up to 7 kHz.
 
 Not there yet: RGB pictures, the drawing calls
-(`SS_DM`, `SS_DR`), the graphics cursor, the attenuation of sound, CD audio, the error maps of `SS_Play`, trap handler modules, and the timing of
+(`SS_DM`, `SS_DR`), the graphics cursor, CD audio, the error maps of `SS_Play`, trap handler modules, and the timing of
 the player's CPU. No commercial title runs, and none may ever.
 
 ## Building
@@ -119,7 +119,8 @@ pcsx-redux -iso disc.cue -loadexe cdi.ps-exe -run
 or open the image with `File` / `Open Disk Image` and then the loader with `File` / `Open Binary`. The image has to be a `.bin` of whole
 sectors, 2352 bytes each, alone or with its `.cue`; a CHD is not read. If its `.cue` says `CDI/2352` for a track, change that to `MODE2/2352`. When a program wants something that is not there,
 the loader stops, and the first lines on the screen say what: the name of the system call with its numbers, or the group and
-number of a function. `cdi-trace.ps-exe` prints every system call before that, on the debug output.
+number of a function. Things that a program can do without are left out, with a line about it, and
+the list of them comes with the stop. `cdi-trace.ps-exe` prints every system call before that, on the debug output.
 
 ## Layout
 

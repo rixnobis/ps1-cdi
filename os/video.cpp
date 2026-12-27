@@ -231,8 +231,7 @@ uint16_t System::displayControl() {
 uint16_t System::cursorControl() {
     const uint32_t function = m_cpu.d[2] & 0xffff;
     if (function == GC_Hide) return 0;
-    stopAt("SS_GC", function);
-    return 0;
+    return without("SS_GC", function);
 }
 
 uint16_t System::pointer(Path& path, bool set) {

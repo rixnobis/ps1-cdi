@@ -290,8 +290,8 @@ uint16_t System::write(bool line) {
     }
     if (p.kind == Kind::Disc) return error::BadMode;
     if (p.kind == Kind::Video || p.kind == Kind::Pointer || p.kind == Kind::Audio) {
-        stop("text on this device is not there yet");
-        return 0;
+        m_cpu.d[1] = count;
+        return without("text on the video device");
     }
     if (p.kind == Kind::Terminal) {
         char buffer[64];
@@ -396,6 +396,21 @@ uint16_t System::setStat() {
         case stat::SD:
             if (p.kind == Kind::Audio) return setSound((m_cpu.d[1] & 0xffff) == stat::SD);
             break;
+        case stat::SC:
+            if (p.kind != Kind::Audio) break;
+            if (m_cpu.d[2] & 0xffff) return without("SS_SC", m_cpu.d[2] & 0xffff);
+            m_platform.attenuation(m_cpu.d[3]);
+            return 0;
+        case stat::DP:
+        case stat::DR:
+        case stat::CO:
+            if (p.kind == Kind::Video) return without(statName(m_cpu.d[1]), m_cpu.d[2] & 0xffff);
+            break;
+        case stat::DM:
+        case stat::RG:
+            if (p.kind != Kind::Video) break;
+            stopAt(statName(m_cpu.d[1]), m_cpu.d[2] & 0xffff);
+            return 0;
         case stat::GC:
             if (p.kind == Kind::Video) return cursorControl();
             break;
@@ -404,9 +419,7 @@ uint16_t System::setStat() {
             break;
     }
     if (p.kind == Kind::Audio) {
-        describe(call::SetStt);
-        stop("the audio device can't do this yet");
-        return 0;
+        return without("the audio device", m_cpu.d[1] & 0xffff);
     }
     if (p.kind == Kind::Disc) {
         switch (m_cpu.d[1] & 0xffff) {
@@ -420,13 +433,21 @@ uint16_t System::setStat() {
                 m_play.paused = true;
                 if (!mapHeard()) m_platform.silence();
                 return 0;
+            case stat::CDDA: {
+                // It is over at once.
+                const uint32_t status = m_cpu.a[0];
+                if ((status & 1) || !range(status, 4)) return error::IllegalParameter;
+                Guest::put16(status, 1);
+                send(Guest::get16(status + 2), m_self.id);
+                return without("SS_CDDA");
+            }
             case stat::Cont:
                 m_play.paused = false;
                 return 0;
         }
-        describe(call::SetStt);
-        stop("the disc can't do this yet");
-        return 0;
+        // Buttons on the front, the door, and such things. After a change of the channels the control block
+        // is looked at anyway.
+        return without("the disc's SetStt", m_cpu.d[1] & 0xffff);
     }
     return error::UnknownService;
 }

@@ -65,6 +65,8 @@ void System::reset() {
     m_depth = 0;
     for (auto& f : m_modules) f.at = 0;
     m_boot.kind = Kind::Closed;
+    for (auto& w : m_without) w.name = nullptr;
+    m_platform.attenuation(0x00ff00ff);
     m_lineSignal = 0;
     m_shown = false;
     m_play = {};
@@ -81,6 +83,16 @@ void System::stop(const char* what) {
     Line<160> line;
     line.text("Stopped: ").text(what);
     m_platform.note(line.c_str());
+    if (m_without[0].name) {
+        Line<200> all;
+        all.text("Left out before:");
+        for (const auto& w : m_without) {
+            if (!w.name) break;
+            all.put(' ').text(w.name);
+            if (w.function != 0xffff) all.put('.').dec(w.function);
+        }
+        m_platform.note(all.c_str());
+    }
     line = {};
     line.text("  pc ").hex(m_cpu.at);
     if (m_cpu.at - m_self.module < Guest::size) line.text(" (module + ").hex(m_cpu.at - m_self.module).text(")");
@@ -93,6 +105,18 @@ void System::stop(const char* what) {
         for (int i = 0; i < 4; i++) line.put(' ').hex(r[i], 8);
         m_platform.note(line.c_str());
     }
+}
+
+uint16_t System::without(const char* name, uint32_t function) {
+    for (auto& w : m_without) {
+        if (w.name == name && w.function == function) return 0;
+        if (w.name) continue;
+        w = {name, function};
+        describe(m_self.call);
+        m_platform.note("goes on without this");
+        break;
+    }
+    return 0;
 }
 
 // One line with the name of a call and its arguments.
@@ -178,6 +202,7 @@ System::Status System::run(int32_t instructions) {
         if (e == c_again) return Status::Waiting;
         if (e) {
             m_stopped = true;
+            if (e == error::ReadError) m_platform.driveTrouble();
             m_platform.note(e == error::WrongType        ? "There is no CD-i track on this disc."
                             : m_mount == Mount::Search   ? "This disc has no CDI.IMG."
                             : m_mount != Mount::Done     ? "The disc can't be read."
@@ -332,6 +357,16 @@ uint16_t System::dispatch(uint16_t code) {
                 return 0;
             }
             break;
+        case call::STrap:
+            return without("F$STrap");
+        case call::PErr:
+            m_platform.note(Line<48>().text("The program reports error ").dec((d[1] & 0xffff) >> 8).put(':').dec(d[1] & 255).c_str());
+            return 0;
+        case call::SetPriority:
+        case call::SetTime:
+        case call::SetUser:
+        case call::CacheControl:
+            return without(callInfo(code)->name);
         case call::Link:
             return link(false);
         case call::Load:

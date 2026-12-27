@@ -51,9 +51,14 @@ class Drive final : public psyqo::CDRomDevice::Action<DriveState> {
     bool failed() const { return m_failed; }
     psyqo::CDRomDevice::DiscID::Kind kind() const { return m_id.kind; }
     bool unlocked() const { return m_unlocked; }
+    // An image can have sectors with other addresses than their places. After it has seen
+    // the same difference twice, it counts them instead.
+    bool counting() const { return m_counting; }
+    uint32_t wanted() const { return m_next; }
+    const uint8_t* got() const { return m_got; }  // the header of the last sector
 
     struct Stats {
-        uint32_t sectors, seeks, pauses, errors, strays;
+        uint32_t sectors, seeks, pauses, errors, strays, arrived;
     } stats = {};
 
   private:
@@ -79,6 +84,9 @@ class Drive final : public psyqo::CDRomDevice::Action<DriveState> {
     volatile bool m_restart = false;  // what is in the ring is not wanted anymore
     bool m_ready = false, m_again = false, m_busy = false, m_failed = false;
     volatile unsigned m_tries = 0;
+    bool m_first = false, m_odd = false, m_counting = false;
+    uint32_t m_off = 0;
+    uint8_t m_got[4] = {};
     psyqo::CDRomDevice::DiscID m_id;
     unsigned m_looks = 0;
     uint8_t m_status;

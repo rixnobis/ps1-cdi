@@ -116,6 +116,7 @@ void Drive::start() {
         return;
     }
     m_tries = m_tries + 1;  // until there is a sector
+    m_first = true;
     m_again = false;
     if (m_restart) {
         m_in = 0;
@@ -214,7 +215,19 @@ bool Drive::dataReady(const psyqo::CDRomDevice::Response&) {
         psyqo::Kernel::dmaAcquireBarrier();
         const uint8_t* const header = reinterpret_cast<const uint8_t*>(to);
         const uint32_t at = (fromBcd(header[0]) * 60 + fromBcd(header[1])) * 75 + fromBcd(header[2]) - 150;
-        if (at == m_next) {
+        for (unsigned i = 0; i < 4; i++) m_got[i] = header[i];
+        stats.arrived++;
+        bool far = false;
+        if (m_first && !m_counting) {
+            // A drive starts a few sectors early, but not more.
+            const uint32_t off = at - m_next;
+            far = off + 40 > 80;
+            m_counting = far && m_odd && off == m_off;
+            m_odd = far;
+            m_off = off;
+        }
+        m_first = false;
+        if (at == m_next || m_counting) {
             m_next = m_next + 1;
             m_in = m_in + 1;
             m_tries = 0;
@@ -222,9 +235,9 @@ bool Drive::dataReady(const psyqo::CDRomDevice::Response&) {
         } else {
             stats.strays++;
             // Before it there may be some. Behind it means that one got lost.
-            if (at < m_next) return false;
+            if (at < m_next && !far) return false;
         }
-        if (at < m_next && m_in - m_out < c_sectors) return false;
+        if ((at < m_next || m_counting) && !far && m_in - m_out < c_sectors) return false;
     }
     if (getState() == DriveState::READING) {
         setState(DriveState::PAUSE);

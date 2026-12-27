@@ -44,9 +44,12 @@ enum : uint16_t {
     Icpt = 0x09,
     Sleep = 0x0a,
     ID = 0x0c,
+    SetPriority = 0x0d,
     STrap = 0x0e,
     PErr = 0x0f,
     Time = 0x15,
+    SetTime = 0x16,
+    SetUser = 0x1c,
     RTE = 0x1e,
     TLink = 0x21,
     SetSys = 0x27,
@@ -54,6 +57,7 @@ enum : uint16_t {
     SRtMem = 0x29,
     Event = 0x53,
     SigMask = 0x57,
+    CacheControl = 0x5a,
     SRqCMem = 0x5c,
     Dup = 0x82,
     Create = 0x83,
@@ -88,6 +92,14 @@ enum : uint16_t {
     Pause = 0x33,
     Cont = 0x37,
     SM = 0x3b,  // sound maps
+    CDDA = 0x32,
+    Stop = 0x36,
+    SC = 0x3d,  // volume
+    DM = 0x51,
+    RG = 0x53,
+    DP = 0x54,
+    DR = 0x55,
+    CO = 0x57,
     SD = 0x3c,  // what is in them
     GC = 0x52,  // graphics cursor
     DC = 0x56,  // display control

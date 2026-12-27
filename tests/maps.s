@@ -17,6 +17,7 @@
         .equ    F_SigMask, 0x57
         .equ    SS_SM, 0x3b
         .equ    SS_SD, 0x3c
+        .equ    SS_SC, 0x3d
         .equ    SS_Play, 0x2d
         .equ    SS_Abort, 0x31
 
@@ -266,6 +267,20 @@ start:  clr.w   (failed,%a6)
         out     both, 0x207
         after   37, "both"
         bsr     rest
+        move.l  #0xff00ff00,%d3
+        bsr     atten
+        want    0, "the same with the sides swapped"
+        out     both, 0x207
+        bsr     wait
+        bsr     rest
+        move.l  #0x06ff14ff,%d3
+        bsr     atten
+        want    0, "6 decibels less on the left, 20 on the right"
+        out     both, 0x207
+        bsr     wait
+        bsr     rest
+        move.l  #0x00ff00ff,%d3
+        bsr     atten
         move.w  (chime,%a6),%d3
         move.w  (hum,%a6),%d4
         move.w  (both,%a6),%d5
@@ -314,6 +329,13 @@ start:  clr.w   (failed,%a6)
         os      I_WritLn
         moveq   #0,%d1
 7:      os      F_Exit
+
+| The volume, d3: decibels from left to left, left to right, right to right and right to left.
+atten:  moveq   #0,%d2
+        moveq   #SS_SC,%d1
+        move.w  (ap,%a6),%d0
+        os      I_SetStt
+        rts
 
 | Makes a map of level d3 with d4 sound groups, and reads file a0 into it. d0 is its number.
 load:   movea.l %a0,%a4

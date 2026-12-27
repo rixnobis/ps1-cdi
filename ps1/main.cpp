@@ -172,8 +172,34 @@ struct Console final : cdi::Platform {
     const uint8_t* sector() override { return s_drive.sector(); }
     void next() override { s_drive.next(); }
     bool driveFailed() override { return s_drive.failed(); }
+    void driveTrouble() override {
+        typedef psyqo::CDRomDevice::DiscID::Kind Kind;
+        const auto& t = s_drive.stats;
+        const Kind kind = s_drive.kind();
+        cdi::Line<96> line;
+        if (t.arrived) {
+            const uint8_t* const h = s_drive.got();
+            const psyqo::MSF msf(s_drive.wanted() + 150);
+            line.text("Wanted the sector at ").dec(msf.m).put(':').dec(msf.s).put(':').dec(msf.f);
+            line.text(", the last one had ").hex(h[0], 2).put(':').hex(h[1], 2).put(':').hex(h[2], 2);
+            line.text(" mode ").hex(h[3], 2);
+        } else if (kind == Kind::NO_DISC || kind == Kind::NOT_READY) {
+            line.text("The drive sees no disc.");
+        } else if (kind == Kind::AUDIO) {
+            line.text("The drive sees only audio tracks.");
+        } else if (t.errors) {
+            line.text("The drive gives only errors. Is the image empty, or its .cue not understood?");
+        } else {
+            line.text("The drive gives no sectors.");
+        }
+        note(line.c_str());
+        line = {};
+        line.text("disc ").dec(unsigned(kind)).text(", ").dec(t.arrived).text(" sectors, ").dec(t.errors).text(" errors, ").dec(t.seeks).text(" seeks");
+        note(line.c_str());
+    }
 #endif
     void sound(const uint8_t* groups, uint8_t coding) override { s_sound.sector(groups, coding); }
+    void attenuation(uint32_t values) override { s_sound.attenuation(values); }
     void silence() override { s_sound.stop(); }
 } s_console;
 
