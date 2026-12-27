@@ -51,11 +51,45 @@ unsigned fromBcd(uint8_t v) { return (v >> 4) * 10 + (v & 15); }
 void Drive::reset() {
     m_busy = true;
     m_device.reset([this](bool success) {
-        m_busy = false;
-        m_ready = success;
-        m_failed = !success;
-        if (success && (m_restart || m_again)) start();
+        if (success) {
+            identify();
+        } else {
+            m_busy = false;
+            m_failed = true;
+        }
     });
+}
+
+// A console without a modchip doesn't read a burned disc, unless it gets the commands
+// that Sony left in for this. It keeps that until it is switched off.
+void Drive::identify() {
+    m_device.getDiscID(&m_id, [this](bool) {
+        typedef psyqo::CDRomDevice::DiscID::Kind Kind;
+        if (m_id.kind == Kind::NOT_READY && ++m_looks < 200) {
+            identify();
+        } else if (m_id.kind == Kind::UNLICENSED && !m_unlocked) {
+            m_unlocked = true;
+            unlock(0);
+        } else {
+            m_busy = false;
+            m_ready = true;
+            m_looks = 0;
+            if (m_restart || m_again) start();
+        }
+    });
+}
+
+void Drive::unlock(unsigned step) {
+    static const char* const c_words[] = {"", "Licensed by", "Sony", "Computer", "Entertainment", "of America", ""};
+    if (step == 7) {
+        identify();
+        return;
+    }
+    psyqo::Hardware::CDRom::CDRomCommandBuffer word;
+    word.size = 0;
+    for (const char* c = c_words[step]; *c; c++) word.buffer[word.size++] = *c;
+    // Every one of them is answered with an error, that is how it should be.
+    m_device.command(0x50 + step, word, &m_status, [this, step](bool) { unlock(step + 1); });
 }
 
 void Drive::seek(uint32_t block) {

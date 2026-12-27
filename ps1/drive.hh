@@ -47,6 +47,8 @@ class Drive final : public psyqo::CDRomDevice::Action<DriveState> {
     const uint8_t* sector();
     void next();
     bool failed() const { return m_failed; }
+    psyqo::CDRomDevice::DiscID::Kind kind() const { return m_id.kind; }
+    bool unlocked() const { return m_unlocked; }
 
     struct Stats {
         uint32_t sectors, seeks, pauses, errors, strays;
@@ -63,6 +65,8 @@ class Drive final : public psyqo::CDRomDevice::Action<DriveState> {
     bool end(const psyqo::CDRomDevice::Response&) override;
     void error(const psyqo::CDRomDevice::Response&) override;
 
+    void identify();
+    void unlock(unsigned step);
     void start();
     void done(bool success);
 
@@ -73,6 +77,10 @@ class Drive final : public psyqo::CDRomDevice::Action<DriveState> {
     volatile bool m_restart = false;  // what is in the ring is not wanted anymore
     bool m_ready = false, m_again = false, m_busy = false, m_failed = false;
     volatile unsigned m_tries = 0;
+    psyqo::CDRomDevice::DiscID m_id;
+    unsigned m_looks = 0;
+    uint8_t m_status;
+    bool m_unlocked = false;
     unsigned m_waits = 0;  // since the last sector
     alignas(4) uint32_t m_ring[c_sectors][c_words];
 };

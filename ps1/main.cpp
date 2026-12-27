@@ -280,6 +280,11 @@ void MainScene::frame() {
             m_done = true;
         } else if (status == cdi::System::Status::Stopped) {
             m_done = true;
+#if defined(STATS) && defined(DISC)
+            const auto& t = s_drive.stats;
+            ramsyscall_printf("drive: %u sectors, %u seeks, %u pauses, %u errors, %u strays, disc kind %u%s\n", t.sectors, t.seeks,
+                              t.pauses, t.errors, t.strays, unsigned(s_drive.kind()), s_drive.unlocked() ? ", unlocked" : "");
+#endif
         }
     }
     if (s_system.shown()) {
