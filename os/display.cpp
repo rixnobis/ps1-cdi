@@ -62,7 +62,7 @@ void Display::execute(int path, uint32_t instruction) {
             m_signal = true;
             return;
         case 0x78:
-            set(p.runs, v & 3);
+            set(p.runs, (v & 2) ? v & 3 : 0);
             set(p.repeat, (v & 3) == 3 ? 2 << ((v >> 2) & 3) : 1);
             set(p.depth, (v >> 8) & 3);
             return;

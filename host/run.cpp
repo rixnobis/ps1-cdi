@@ -36,6 +36,7 @@ SOFTWARE.
 #include <time.h>
 #include <unistd.h>
 
+#include "os/dyuv.hh"
 #include "os/runlength.hh"
 #include "os/system.hh"
 
@@ -93,6 +94,7 @@ struct Picture final : cdi::Display::Sink {
     uint8_t rgb[cdi::Display::c_maxLines][c_width][3];
     int runs = 0;
     uint8_t unpacked[2][cdi::Display::c_maxLines][c_width];
+    uint8_t direct[2][cdi::Display::c_maxLines][c_width][3];  // DYUV lines
     uint32_t end[2] = {};
 
     uint32_t behind(int plane) override { return end[plane]; }
@@ -101,7 +103,12 @@ struct Picture final : cdi::Display::Sink {
         runs++;
         for (int y = first; y <= last; y++) {
             for (int i = 0; i < 2; i++) {
-                if (d.plane[i].runs != 2 || !d.start[i][y]) continue;
+                const uint32_t start = d.start[i][y];
+                if (d.plane[i].coding == cdi::Display::Dyuv && start && cdi::Guest::ok(start)) {
+                    cdi::dyuvPlain(start, direct[i][y], c_width, d.plane[i].yuv);
+                    continue;
+                }
+                if (d.plane[i].runs != 2 || !start) continue;
                 if (d.start[i][y] != cdi::Display::c_behind) end[i] = d.start[i][y];
                 if (!cdi::Guest::ok(end[i])) continue;
                 end[i] = cdi::unpackRunsPlain(end[i], unpacked[i][y], c_width, 1, cdi::Guest::low + cdi::Guest::size);
@@ -132,6 +139,12 @@ struct Picture final : cdi::Display::Sink {
         const auto& p = d.plane[i];
         const uint32_t at = d.start[i][y];
         if (!at || p.coding == cdi::Display::Off || p.transparency == 0) return false;
+        if (p.coding == cdi::Display::Dyuv) {
+            // No color key for these.
+            const uint8_t* c = direct[i][y][x];
+            v = c[0] << 16 | c[1] << 8 | c[2];
+            return true;
+        }
         uint32_t index = p.runs == 2 ? unpacked[i][y][x] : cdi::Guest::get8(at + x / p.repeat);
         if (p.coding == cdi::Display::Clut7) index = (index & 127) | (i << 7);
         v = d.clut[index];

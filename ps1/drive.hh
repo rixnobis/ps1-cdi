@@ -54,10 +54,13 @@ class Drive final : public psyqo::CDRomDevice::Action<DriveState> {
 
   private:
     static constexpr unsigned c_sectors = 16, c_words = 2340 / 4;
+    // It is asked once in every field, and this is ten seconds.
+    static constexpr unsigned c_patience = 600;
 
     bool dataReady(const psyqo::CDRomDevice::Response&) override;
     bool acknowledge(const psyqo::CDRomDevice::Response&) override;
     bool complete(const psyqo::CDRomDevice::Response&) override;
+    bool end(const psyqo::CDRomDevice::Response&) override;
     void error(const psyqo::CDRomDevice::Response&) override;
 
     void start();
@@ -68,7 +71,8 @@ class Drive final : public psyqo::CDRomDevice::Action<DriveState> {
     volatile unsigned m_in = 0, m_out = 0;
     volatile uint32_t m_next = 0;     // the sector that the drive reads next
     volatile bool m_restart = false;  // what is in the ring is not wanted anymore
-    bool m_ready = false, m_busy = false, m_failed = false;
+    bool m_ready = false, m_again = false, m_busy = false, m_failed = false;
     volatile unsigned m_tries = 0;
+    unsigned m_waits = 0;  // since the last sector
     alignas(4) uint32_t m_ring[c_sectors][c_words];
 };

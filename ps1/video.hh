@@ -53,7 +53,9 @@ class Renderer final : public cdi::Display::Sink {
     void begin();
     void end();
     Stats stats;
-    static constexpr int c_groups = 4, c_groupRows = 24;
+    // Rows of 192 halfwords. A row of 15 bits per pixel takes two of them, and
+    // goes to two places.
+    static constexpr int c_groups = 4, c_groupRows = 24, c_directRows = c_groupRows / 2;
 
   private:
     void lines(const cdi::Display&, int first, int last) override;
@@ -80,7 +82,8 @@ class Renderer final : public cdi::Display::Sink {
     uint32_t m_clutKept[2][2];  // version of the first one, for each frame and plane
     // What the texture has in each row: the address of a plain line; for run-length
     // lines the one of their group, with the size of the group in the first
-    // row and the distance from that one in the others.
+    // row and the distance from that one in the others; for a DYUV line its address
+    // with bit 30, and the start values in m_end.
     uint32_t m_shown[2][c_height];
     uint32_t m_end[2][c_height];  // where a group ends, in its first row
     uint32_t m_behind[2];
@@ -89,13 +92,16 @@ class Renderer final : public cdi::Display::Sink {
     // background, as soon as the GPU is done with the frame before. Every
     // transfer takes about two scanlines more than its pixels do.
     struct Group {
-        int16_t x, y, rows;
+        int16_t plane, y, rows;
+        bool direct;
     } m_groups[c_groups];
+    bool m_right = false;  // the right half of a direct one is on its way
     volatile unsigned m_in, m_out;  // counts groups, all of them since the start
     volatile bool m_sending;
     int m_pending;  // rows in the group that is not full yet
     uint32_t* room();
-    void upload(int plane, int next);
+    void decodeRows(const cdi::Display&, int plane, int first, int last);
+    void upload(int plane, int next, bool direct = false);
     void send();
     void start();
     void drain();

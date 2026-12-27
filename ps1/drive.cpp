@@ -30,6 +30,7 @@ SOFTWARE.
 
 #include "common/hardware/dma.h"
 #include "psyqo/hardware/cdrom.hh"
+#include "psyqo/hardware/cpu.hh"
 #include "psyqo/hardware/sbus.hh"
 #include "psyqo/kernel.hh"
 #include "psyqo/msf.hh"
@@ -53,7 +54,7 @@ void Drive::reset() {
         m_busy = false;
         m_ready = success;
         m_failed = !success;
-        if (m_restart && success) start();
+        if (success && (m_restart || m_again)) start();
     });
 }
 
@@ -61,6 +62,7 @@ void Drive::seek(uint32_t block) {
     m_restart = true;
     m_next = block;
     m_tries = 0;
+    m_waits = 0;
     m_failed = false;
     stats.seeks++;
     if (m_ready) {
@@ -79,12 +81,18 @@ void Drive::start() {
         return;
     }
     m_tries = m_tries + 1;  // until there is a sector
+    m_again = false;
     if (m_restart) {
         m_in = 0;
         m_out = 0;
         m_restart = false;
     }
     m_busy = true;
+    // An interrupt in the middle of a command leaves the drive with half of it.
+    using psyqo::Hardware::CPU::IMask;
+    using psyqo::Hardware::CPU::IRQ;
+    IMask.clear(IRQ::CDRom);
+    psyqo::Hardware::CPU::flushWriteQueue();
     registerMe(&m_device);
     setCallback([this](bool success) { done(success); });
     setState(DriveState::SETLOC);
@@ -92,16 +100,24 @@ void Drive::start() {
     psyqo::MSF(m_next + 150).toBCD(bcd);
     eastl::atomic_signal_fence(eastl::memory_order_release);
     send(Command::SETLOC, bcd[0], bcd[1], bcd[2]);
+    IMask.set(IRQ::CDRom);
 }
 
 void Drive::done(bool success) {
     m_busy = false;
-    if (!success) stats.errors++;
-    // A sector may be readable the next time.
-    if (!success || m_restart) start();
+    if (success) {
+        if (m_restart) start();
+        return;
+    }
+    // A bad sector may be readable the next time, and an open lid may be closed
+    // again. The drive wants a reset after that.
+    stats.errors++;
+    m_again = true;
+    reset();
 }
 
 const uint8_t* Drive::sector() {
+    if (++m_waits > c_patience) m_failed = true;
     if (m_restart) return nullptr;
     if (m_in != m_out) return reinterpret_cast<const uint8_t*>(m_ring[m_out % c_sectors]);
     // The ring was full. Start again only now that it is empty, as every start
@@ -110,7 +126,10 @@ const uint8_t* Drive::sector() {
     return nullptr;
 }
 
-void Drive::next() { m_out = m_out + 1; }
+void Drive::next() {
+    m_out = m_out + 1;
+    m_waits = 0;
+}
 
 bool Drive::acknowledge(const psyqo::CDRomDevice::Response&) {
     switch (getState()) {
@@ -177,6 +196,12 @@ bool Drive::dataReady(const psyqo::CDRomDevice::Response&) {
 
 bool Drive::complete(const psyqo::CDRomDevice::Response&) {
     setSuccess(true);
+    return true;
+}
+
+// The end of the disc.
+bool Drive::end(const psyqo::CDRomDevice::Response&) {
+    setSuccess(false);
     return true;
 }
 

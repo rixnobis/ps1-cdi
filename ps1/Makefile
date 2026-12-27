@@ -1,5 +1,7 @@
 # make MODULE=<file> builds cdi.ps-exe with that CD-i program module in it, and
-# make DISC=1 one that starts the program on the disc in the drive.
+# make DISC=1 one that starts the program on the disc in the drive. With
+# TRACK=<file> too, that disc is a small CD-i track in memory, for a test on a
+# console without one. After a change of TRACK, remove track.o.
 # After a change of MODULE, remove module.h. INTERPRETER=1 leaves the translator out.
 MODULE ?= ../tests/hello.mod
 BUILD ?= ReleaseFast
@@ -9,6 +11,7 @@ TYPE = ps-exe
 SRCS = \
 main.cpp \
 drive.cpp \
+dyuv.S \
 runlength.s \
 video.cpp \
 ../m68k/m68k.cpp \
@@ -28,6 +31,10 @@ CPPFLAGS += -DM68K_JIT
 endif
 ifdef DISC
 CPPFLAGS += -DDISC
+endif
+ifdef TRACK
+CPPFLAGS += -DTRACK=\"$(abspath $(TRACK))\"
+SRCS += track.S
 endif
 CPPFLAGS += $(EXTRA)
 

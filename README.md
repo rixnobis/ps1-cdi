@@ -23,6 +23,7 @@ It is early. What works today, checked on a SCPH-1001 if not said otherwise:
 - pictures made with the display control calls (`SS_DC`): both planes, 7 and 8 bits per pixel, the colors, color keys,
   mixing, line control tables, and the `line_event` event;
 - run-length pictures with 7 bits per pixel, unpacked again whenever they change;
+- DYUV pictures (`tests/aurora.s`), at any brightness;
 - controllers as the player's pointing devices, one for each port;
 - the [controller test](https://github.com/TwBurn/cdi-debugcontrol) by TwBurn, at the full 60 fields per second;
 - three of the examples of [clang-retro/cdi-sdk](https://github.com/clang-retro/cdi-sdk): `hello`, `sysinfo`, and
@@ -45,7 +46,12 @@ The fox is 384 by 280 pixels in 25863 bytes, and all of the visible 240 lines ar
 moves. With everything else that takes up to 255 of the 263 scanlines of a field, so it is 60 steps per second, and not
 much more would fit. A picture with longer runs is much quicker, about three times for the controller test's background.
 
-Not there yet: run-length with 3 bits per pixel, DYUV, RGB and 4-bit pictures, mattes, mosaics, the drawing calls
+![Northern lights over a lake](docs/aurora-scph1001.png)
+
+*`tests/aurora.s`, a DYUV picture that stays packed in memory. Unpacking its 240 lines takes the console 54 milliseconds,
+so this is for pictures that stay for a while.*
+
+Not there yet: run-length with 3 bits per pixel, RGB and 4-bit pictures, mattes, mosaics, the drawing calls
 (`SS_DM`, `SS_DR`), the graphics cursor, sound, real-time reading and CD audio, signals, trap handler modules, and the timing of
 the player's CPU. No commercial title runs, and none may ever.
 
@@ -70,7 +76,8 @@ tools/mkdisc.py -exe ps1/cdi.ps-exe -app FOX -o fox FOX=tests/foxdisc.mod PICTUR
 ```
 
 This is an ordinary PlayStation disc, and the CD-i track is one file on it, `CDI.IMG`, of whole sectors. All sector
-numbers in the track count from the start of that file. When there is a CD-i disc label in sector 16 of the disc itself, they
+numbers in the track count from the start of that file. `make DISC=1 TRACK=<file>` puts a small track into the loader instead,
+for a console without the disc; `mkdisc.py -label` makes one. When there is a CD-i disc label in sector 16 of the disc itself, they
 count from the start of the disc. There is no license data in the image; a console that insists on it gets it with
 `-license`.
 
@@ -87,7 +94,7 @@ ps1-cdi/host/out/run -v ps1-cdi/tests/hello.mod
   what it can't do: divisions, decimal arithmetic, `ADDX` and `SUBX`, `ROXL` and `ROXR`, and some rare ones.
 - `os/`: modules, memory, paths and system calls.
 - `ps1/`: the PlayStation program.
-- `tests/`: program modules with their sources: `hello`, `fox`, and `files`, which checks 29 things about reading from a disc
+- `tests/`: program modules with their sources: `hello`, `fox`, `aurora`, and `files`, which checks 29 things about reading from a disc
   that `files.py` makes for it. And `runlength`, which checks and measures the run-length code on the console.
 - `host/`: the PC program, and `vectors`, which runs the user-mode half of
   [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000): 158659 instructions, and all of them end with the

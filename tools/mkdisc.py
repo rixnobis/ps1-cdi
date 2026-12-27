@@ -186,7 +186,7 @@ def cdi_track(files, app, volume, messages):
 
 
 # The PlayStation's side, ISO 9660: SYSTEM.CNF, the loader, and the track.
-def ps1_disc(exe, track, license_sectors, volume):
+def ps1_disc(exe, track, license_sectors, volume, pad=9000):
     both = lambda f, v: struct.pack('<' + f, v) + struct.pack('>' + f, v)
     cnf = b'BOOT=cdrom:\\CDI.EXE;1\r\nTCB=4\r\nEVENT=10\r\nSTACK=801FFFF0\r\n'
     files = [('SYSTEM.CNF;1', sectors(cnf), len(cnf)), ('CDI.EXE;1', sectors(exe), len(exe)),
@@ -195,7 +195,9 @@ def ps1_disc(exe, track, license_sectors, volume):
     for name, body, _ in files:
         place[name] = at
         at += len(body)
-    total = at + 150
+    # Empty sectors behind it all: a drive that jumps close to the end of the disc can
+    # go too far and not find back.
+    total = at + pad
 
     def record(name, start, size, form):
         name += b'\0' * (1 - len(name) % 2)
@@ -233,7 +235,7 @@ def ps1_disc(exe, track, license_sectors, volume):
     out += sectors(listing)
     for _, body, _ in files:
         out += body
-    out += [sector(b'', FORM2)] * 150
+    out += [sector(b'', FORM2)] * pad
     assert len(out) == total
     return out
 
@@ -271,6 +273,7 @@ def main():
     p.add_argument('-track', help='take this CD-i track, whole sectors of 2352 bytes')
     p.add_argument('-messages', type=int, default=0, help='message sectors; a disc for a player has 2250')
     p.add_argument('-label', action='store_true', help='only make the CD-i track')
+    p.add_argument('-pad', type=int, default=9000, help='empty sectors at the end')
     p.add_argument('-license', help='what comes in front on a PlayStation disc')
     p.add_argument('files', nargs='*', help='NAME=file, or DIRECTORY/NAME=file')
     a = p.parse_args()
@@ -287,7 +290,7 @@ def main():
         exe = open(a.exe, 'rb').read()
         assert exe.startswith(b'PS-X EXE'), 'not a .ps-exe'
         exe += b'\0' * (-len(exe) % 2048)
-        out = ps1_disc(exe, track, license_data(a.license), a.volume)
+        out = ps1_disc(exe, track, license_data(a.license), a.volume, a.pad)
     write(a.o, out)
     print(f'{len(out)} sectors, {len(track)} of them the CD-i track')
 

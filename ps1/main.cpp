@@ -47,11 +47,19 @@ SOFTWARE.
 #include "psyqo/scene.hh"
 #include "video.hh"
 
+#ifdef TRACK
+extern "C" const uint8_t c_track[], c_trackEnd[];
+#endif
+
 namespace {
 
 // The program's memory. Its addresses are this array's own physical ones, so
 // a pointer of the program is a pointer here.
+#ifdef TRACK
+alignas(16) uint8_t s_guest[0x100000];
+#else
 alignas(16) uint8_t s_guest[0x158000];
+#endif
 
 class App final : public psyqo::Application {
     void prepare() override;
@@ -141,10 +149,18 @@ struct Console final : cdi::Platform {
         if (held(Pad::Button::Square) || held(Pad::Button::Triangle)) buttons |= 3;
         return buttons;
     }
+#ifdef TRACK
+    void seek(uint32_t block) override { m_sector = block; }
+    const uint8_t* sector() override { return driveFailed() ? nullptr : c_track + 12 + m_sector * 2352; }
+    void next() override { m_sector++; }
+    bool driveFailed() override { return m_sector >= uint32_t(c_trackEnd - c_track) / 2352; }
+    uint32_t m_sector = 0;
+#else
     void seek(uint32_t block) override { s_drive.seek(block); }
     const uint8_t* sector() override { return s_drive.sector(); }
     void next() override { s_drive.next(); }
     bool driveFailed() override { return s_drive.failed(); }
+#endif
     bool m_quiet = true;
 } s_console;
 
@@ -213,7 +229,9 @@ void MainScene::start(StartReason) {
 #endif
 #ifdef DISC
     s_console.m_quiet = false;
+#ifndef TRACK
     s_drive.reset();
+#endif
     s_system.insert();
 #else
     if (const uint16_t e = s_system.load(c_module, sizeof(c_module))) {
