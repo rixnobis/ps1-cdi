@@ -79,6 +79,8 @@ constexpr uint32_t c_block = 2048;
 // nothing if it isn't there yet, or can't be read. For the difference see
 // notYet(). It stays until pass() or another one is asked for.
 const uint8_t* System::sector(uint32_t block, bool slow) {
+    // One process after the other, or they would only send the drive back and forth. A play is slow.
+    if (!slow && m_reader && m_reader != m_self.id) return nullptr;
     if (!m_streaming || block < m_block || block > m_block + 16 || (slow && !m_slow)) {
         m_platform.seek(m_track + block, slow);
         m_slow = slow;
@@ -98,7 +100,7 @@ void System::pass() {
 }
 
 uint16_t System::notYet() {
-    if (!m_platform.driveFailed()) return c_again;
+    if ((m_reader && m_reader != m_self.id) || !m_platform.driveFailed()) return c_again;
     m_streaming = false;
     return error::ReadError;
 }

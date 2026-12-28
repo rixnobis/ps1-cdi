@@ -65,9 +65,10 @@ void System::reset() {
     m_self = {};
     m_self.id = 2;
     m_self.working = m_self.execution = 1;
+    m_self.priority = 128;
     m_nextId = 3;
-    m_child.id = 0;
-    m_depth = 0;
+    m_reader = 0;
+    for (auto& p : m_others) p.id = 0;
     for (auto& f : m_modules) f.at = 0;
     m_boot.kind = Kind::Closed;
     for (auto& w : m_without) w.name = nullptr;
@@ -242,6 +243,7 @@ void System::describe(uint16_t code) {
         return;
     }
     const uint32_t now = m_platform.ticks();
+    if (several()) line.dec(m_self.id).text(": ");
     line.dec(now / 100).put('.').dec(now / 10 % 10).dec(now % 10).put(' ');
     line.hex(code, 2).put(' ').text(info->name).put('(');
     const char* p = info->inputs;
@@ -305,12 +307,22 @@ System::Status System::run(int32_t instructions) {
         const Status status = step(left);
         instructions += left;
         if (status == Status::Running && instructions > 0) continue;
-        if (status == Status::Waiting && took) continue;
+        if (status == Status::Waiting && (took || (instructions > 0 && anyReady()))) continue;
         return status;
     }
 }
 
 System::Status System::step(int32_t& instructions) {
+    if (several() && !schedule()) return Status::Waiting;
+    if (m_self.killed) {
+        exit(0);
+        return m_exited ? Status::Exited : Status::Waiting;
+    }
+    if (m_self.wait == Wait::Child) {
+        if (!ready(m_self)) return Status::Waiting;
+        m_self.wait = Wait::Nothing;
+        finish(wait());
+    }
     if (m_self.wait == Wait::Until) {
         const int32_t left = m_self.forever ? 0 : m_self.until - m_platform.ticks();
         if (!signaled() && (m_self.forever || left > 0)) return Status::Waiting;
@@ -348,6 +360,7 @@ System::Status System::step(int32_t& instructions) {
         intercept();
         if (m_exited) return Status::Exited;
         if (m_stopped) return Status::Stopped;
+        if (m_self.wait != Wait::Nothing) return Status::Waiting;  // a signal has ended it
 #ifdef M68K_JIT
         const m68k::Stop why = m68k::jit::run(m_cpu, instructions);
 #else
@@ -401,8 +414,11 @@ System::Status System::step(int32_t& instructions) {
 void System::finish(uint16_t e) {
     if (e == c_again) {
         m_self.wait = Wait::Call;
+        m_self.tried = m_platform.ticks();
+        if (!m_reader) m_reader = m_self.id;
         return;
     }
+    if (m_reader == m_self.id) m_reader = 0;
     switch (m_self.call) {
         case call::Link:
         case call::Load:
@@ -440,7 +456,7 @@ uint16_t System::dispatch(uint16_t code) {
         case call::ID:
             d[0] = m_self.id;
             d[1] = 0;
-            d[2] = 128;
+            d[2] = m_self.priority;
             return 0;
         case call::Time:
             return time();
@@ -454,8 +470,14 @@ uint16_t System::dispatch(uint16_t code) {
             return 0;
         case call::Send:
             if ((d[0] & 0xffff) == 0) {  // all but this one
-                for (unsigned i = 0; i < m_depth; i++) send(d[1], m_parents[i].id);
-                if (m_child.id) send(d[1], m_child.id);
+                for (auto& p : m_others) {
+                    if (!p.id || p.wait == Wait::Dead) continue;
+                    if (d[1] & 0xffff) {
+                        send(d[1], p.id);
+                    } else {
+                        p.killed = true;
+                    }
+                }
                 return 0;
             }
             if (!process(d[0] & 0xffff)) return error::BadProcess;
@@ -464,7 +486,7 @@ uint16_t System::dispatch(uint16_t code) {
                 return 0;
             }
             if ((d[0] & 0xffff) != m_self.id) {
-                stop("one process kills another one");
+                process(d[0] & 0xffff)->killed = true;
                 return 0;
             }
             exit(0);
@@ -510,7 +532,12 @@ uint16_t System::dispatch(uint16_t code) {
         case call::PErr:
             note(Line<48>().text("The program reports error ").dec((d[1] & 0xffff) >> 8).put(':').dec(d[1] & 255).c_str());
             return 0;
-        case call::SetPriority:
+        case call::SetPriority: {
+            Process* const p = process(d[0] & 0xffff);
+            if (!p) return error::BadProcess;
+            p->priority = d[1];
+            return 0;
+        }
         case call::SetUser:
         case call::Suspend:
         case call::Attach:
@@ -579,7 +606,6 @@ uint16_t System::dispatch(uint16_t code) {
 
 uint16_t System::sleep() {
     auto& d = m_cpu.d;
-    if (alone()) return 0;
     m_self.masked = 0;
     uint32_t ticks = d[0];
     m_self.forever = ticks == 0;
@@ -598,13 +624,6 @@ uint16_t System::sleep() {
     m_self.until = m_platform.ticks() + ticks;
     m_self.wait = Wait::Until;
     return 0;
-}
-
-// Whether a process stops its own work while a child of it has not started. That one would run then.
-bool System::alone() {
-    if (!m_child.id) return false;
-    stop("a parent goes on while its child should run");
-    return true;
 }
 
 void System::send(uint16_t signal, uint16_t to) {

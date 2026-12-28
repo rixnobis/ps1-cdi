@@ -143,8 +143,8 @@ bool System::news(const ModuleFile& f) const {
 // Whether one of its modules is the program of a process.
 bool System::runs(const ModuleFile& f) {
     const auto in = [&f](const Process& p) { return p.id && p.module - f.at < f.size; };
-    bool any = in(m_self) || in(m_child);
-    for (unsigned i = 0; i < m_depth; i++) any |= in(m_parents[i]);
+    bool any = in(m_self);
+    for (const auto& p : m_others) any |= in(p);
     return any;
 }
 
@@ -326,7 +326,7 @@ uint16_t System::start(Process& p, uint32_t module, uint32_t extra, uint32_t len
     m68k::State& cpu = p.cpu;
     cpu = {};
     cpu.d[0] = p.id;
-    cpu.d[2] = 128;  // priority
+    cpu.d[2] = p.priority;
     for (uint8_t n : p.path) cpu.d[3] += n != c_closed;
     cpu.d[5] = length;
     cpu.d[6] = total;
@@ -366,16 +366,18 @@ uint16_t System::program(uint32_t& module, uint32_t& end) {
 
 uint16_t System::fork() {
     uint32_t module, end;
-    if (m_child.id) {
-        stop("a second child before the first one was waited for");
-        return 0;
+    Process* place = nullptr;
+    for (auto& p : m_others) {
+        if (!p.id) place = &p;
     }
-    if (m_depth == c_depth) return error::MemoryFull;
+    if (!place) return error::MemoryFull;
     if (const Error e = program(module, end)) return e;
     if (!takeParameters()) return 0;
-    Process& p = m_child;
+    Process& p = *place;
     p = {};
     p.id = m_nextId;
+    p.parent = m_self.id;
+    p.priority = m_cpu.d[4] & 0xffff ? m_cpu.d[4] : m_self.priority;
     p.working = m_self.working;
     p.execution = m_self.execution;
     for (uint8_t& n : p.path) n = c_closed;
@@ -395,13 +397,25 @@ uint16_t System::fork() {
     return 0;
 }
 
+// The number of a child that has ended, and how. Until there is one the caller sleeps, or until a signal.
 uint16_t System::wait() {
-    if (!m_child.id) return error::NoChild;
-    m_self.cpu = m_cpu;
-    m_parents[m_depth++] = m_self;
-    m_self = m_child;
-    m_cpu = m_self.cpu;
-    m_child.id = 0;
+    bool any = false;
+    for (auto& p : m_others) {
+        if (!p.id || p.parent != m_self.id) continue;
+        any = true;
+        if (p.wait != Wait::Dead) continue;
+        m_cpu.d[0] = p.id;
+        m_cpu.d[1] = p.status;
+        p.id = 0;
+        return 0;
+    }
+    if (!any) return error::NoChild;
+    if (signaled()) {
+        m_self.awake = false;
+        m_cpu.d[0] = 0;
+        return 0;
+    }
+    m_self.wait = Wait::Child;
     return c_restored;
 }
 
@@ -428,33 +442,32 @@ void System::clear(Process& p) {
 }
 
 void System::exit(uint16_t status) {
-    if (!m_depth && !m_child.id) {
+    if (!several()) {
         // The last picture stays.
         m_exited = true;
         m_exitCode = status;
         return;
     }
-    if (m_child.id && m_depth) {
-        stop("a process ends that has not waited for its child");
-        return;
+    if (m_boot.kind != Kind::Closed) {  // killed while it loaded a file
+        release(m_loaded);
+        m_boot.kind = Kind::Closed;
     }
-    const uint16_t id = m_self.id;
+    m_progress = 0;
+    if (m_reader == m_self.id) m_reader = 0;
     const uint32_t module = m_self.module;
     clear(m_self);
     m_self.module = 0;
     unlink(module);
-    if (m_child.id) {
-        m_self = m_child;
-        m_child.id = 0;
-        m_cpu = m_self.cpu;
-        return;
+    for (auto& p : m_others) {
+        if (!p.id || p.parent != m_self.id) continue;
+        p.parent = 0;
+        if (p.wait == Wait::Dead) p.id = 0;
     }
-    m_self = m_parents[--m_depth];
-    m_cpu = m_self.cpu;
-    m_cpu.d[0] = id;
-    m_cpu.d[1] = status;
-    m_cpu.c = 0;
-    if (m_trace) note(Line<48>().text("process ").dec(id).text(" is gone, back in ").dec(m_self.id).c_str());
+    if (m_trace) note(Line<48>().text("process ").dec(m_self.id).text(" is gone, status ").dec(status).c_str());
+    // Its number stays until the parent has asked for it.
+    m_self.wait = Wait::Dead;
+    m_self.status = status;
+    if (!process(m_self.parent)) m_self.id = 0;
 }
 
 uint16_t System::chain() {
@@ -519,14 +532,118 @@ uint16_t System::unload() {
     return 0;
 }
 
-// The one that is awake, one that waits for it, or the one that is still to start.
+// One that has not ended.
 System::Process* System::process(uint32_t id) {
-    if (m_self.id == id) return &m_self;
-    if (id && m_child.id == id) return &m_child;
-    for (unsigned i = 0; i < m_depth; i++) {
-        if (m_parents[i].id == id) return &m_parents[i];
+    if (!id) return nullptr;
+    if (m_self.id == id) return m_self.wait == Wait::Dead ? nullptr : &m_self;
+    for (auto& p : m_others) {
+        if (p.id == id && p.wait != Wait::Dead) return &p;
     }
     return nullptr;
+}
+
+// Whether there is a process beside the one that runs.
+bool System::several() const {
+    for (const auto& p : m_others) {
+        if (p.id && p.wait != Wait::Dead) return true;
+    }
+    return false;
+}
+
+// Whether a process could run on now.
+bool System::ready(const Process& p) {
+    if (!p.id || p.wait == Wait::Dead) return false;
+    if (p.killed) return true;
+    switch (p.wait) {
+        case Wait::Until:
+            return signaled(p) || (!p.forever && int32_t(p.until - m_platform.ticks()) <= 0);
+        case Wait::Event:
+            return signaled(p) || eventCame(p);
+        case Wait::Child:
+            if (signaled(p)) return true;
+            for (const auto& c : m_others) {
+                if (c.id && c.parent == p.id && c.wait == Wait::Dead) return true;
+            }
+            return &p != &m_self && m_self.id && m_self.parent == p.id && m_self.wait == Wait::Dead;
+        case Wait::Call:
+            // Asks for the next sector once in a tick.
+            return (!m_reader || m_reader == p.id) && p.tried != m_platform.ticks();
+        default:
+            return true;
+    }
+}
+
+bool System::anyReady() {
+    if (!several()) return false;
+    for (const auto& p : m_others) {
+        if (ready(p)) return true;
+    }
+    return ready(m_self);
+}
+
+// As the OS-9 manual has it: the age of a process begins with its priority, and goes up whenever another one
+// gets in line. The oldest one is next.
+void System::enqueue(Process& p) {
+    if (m_self.queued && m_self.age != 0xffff) m_self.age++;
+    for (auto& o : m_others) {
+        if (o.id && o.queued && o.age != 0xffff) o.age++;
+    }
+    p.age = p.priority;
+    p.queued = true;
+}
+
+// Picks who runs on. Returns false if everybody waits.
+bool System::schedule() {
+    bool before = false;
+    for (auto& p : m_others) {
+        if (!ready(p)) {
+            p.queued = false;
+        } else if (!p.queued) {
+            enqueue(p);
+            before |= p.priority > m_self.priority;
+        }
+    }
+    const uint32_t now = m_platform.ticks();
+    m_self.queued = false;
+    if (ready(m_self)) {
+        // A slice has two ticks.
+        if (m_self.wait == Wait::Nothing && !before && now - m_slice < 2) return true;
+        enqueue(m_self);
+    }
+    Process* next = m_self.queued ? &m_self : nullptr;
+    for (auto& p : m_others) {
+        if (p.id && p.queued && (!next || p.age > next->age)) next = &p;
+    }
+    if (!next) return false;
+    next->queued = false;
+    m_slice = now;
+    if (next != &m_self) switchTo(*next);
+    return true;
+}
+
+void System::switchTo(Process& p) {
+    m_self.cpu = m_cpu;
+    m_self.boot = m_boot;
+    m_self.progress = m_progress;
+    m_self.work = m_work;
+    m_self.searched = m_searched;
+    m_self.loaded = m_loaded;
+    m_self.room = m_room;
+    typedef uint32_t __attribute__((may_alias)) Word;
+    static_assert(sizeof(Process) % 4 == 0);
+    Word *a = reinterpret_cast<Word*>(&m_self), *b = reinterpret_cast<Word*>(&p);
+    for (unsigned i = 0; i < sizeof(Process) / 4; i++) {
+        const uint32_t v = a[i];
+        a[i] = b[i];
+        b[i] = v;
+    }
+    m_cpu = m_self.cpu;
+    m_boot = m_self.boot;
+    m_progress = m_self.progress;
+    m_work = m_self.work;
+    m_searched = m_self.searched;
+    m_loaded = m_self.loaded;
+    m_room = m_self.room;
 }
 
 }  // namespace cdi

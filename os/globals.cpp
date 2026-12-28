@@ -159,11 +159,16 @@ void System::listModules() {
 void System::describeProcess() {
     const uint32_t at = m_descriptor;
     for (unsigned i = 1; i < c_processes; i++) Guest::put32(m_processes + i * 4, i == m_self.id ? at : 0);
-    Guest::put32(m_globals + D_Forks, m_depth + 1 + (m_child.id ? 1 : 0));
+    uint32_t count = 1, child = 0;
+    for (const auto& p : m_others) {
+        if (p.id && p.parent == m_self.id) child = p.id;
+        count += p.id != 0;
+    }
+    Guest::put32(m_globals + D_Forks, count);
     Guest::put16(at, m_self.id);
-    Guest::put16(at + 0x02, m_depth ? m_parents[m_depth - 1].id : 1);
-    Guest::put16(at + 0x06, m_child.id);
-    Guest::put16(at + 0x18, 128);  // the priority
+    Guest::put16(at + 0x02, m_self.parent ? m_self.parent : 1);
+    Guest::put16(at + 0x06, child);
+    Guest::put16(at + 0x18, m_self.priority);
     Guest::put8(at + 0x20, '*');   // the queue: none, it runs
     Guest::put16(at + 0x26, m_self.signals ? m_self.queue[0] : 0);
     Guest::put32(at + 0x28, m_self.handler);

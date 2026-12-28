@@ -47,10 +47,30 @@ System::Event* System::eventOf(uint32_t id) {
 
 // Whether something can still wake up a program that sleeps without an end.
 bool System::wakeable() const {
+    if (several()) return true;
     for (const auto& l : m_alarms) {
         if (l.owner == m_self.id) return true;
     }
     return m_play.path || m_output.map || m_lineSignal || m_pointers[0].signal || m_pointers[1].signal;
+}
+
+// An event has a new value: who waits for it goes on, and changes it for the next one.
+void System::wakeFor(Event& e, bool all) {
+    for (auto& p : m_others) {
+        if (!p.id || p.wait != Wait::Event || eventOf(p.cpu.d[0]) != &e) continue;
+        if (e.value < (int32_t)p.cpu.d[2] || e.value > (int32_t)p.cpu.d[3]) continue;
+        p.cpu.d[1] = e.value;
+        p.wait = Wait::Nothing;
+        e.value = add(e.value, e.onWait);
+        if (!all) return;
+    }
+}
+
+bool System::eventCame(const Process& p) {
+    const auto& d = &p == &m_self ? m_cpu.d : p.cpu.d;
+    if (d[0] == c_lineEvent) return p.line;
+    const Event* const e = eventOf(d[0]);
+    return !e || (e->value >= (int32_t)d[2] && e->value <= (int32_t)d[3]);
 }
 
 // Goes on with a wait. Returns whether it is over.
@@ -58,8 +78,8 @@ bool System::waited() {
     auto& d = m_cpu.d;
     if (d[0] == c_lineEvent) {
         // A signal ends this too, and the value of the event is still a zero then.
-        if (!m_event && !signaled()) return false;
-        d[1] = m_event;
+        if (!m_self.line && !signaled()) return false;
+        d[1] = m_self.line;
     } else {
         Event* const e = eventOf(d[0]);
         const int32_t value = e ? e->value : 0;
@@ -155,7 +175,6 @@ uint16_t System::event() {
                 stop("a wait for a value that line_event never has");
                 return 0;
             }
-            if (alone()) return 0;
             if (signaled()) {
                 m_self.awake = false;
                 d[1] = old;
@@ -165,24 +184,28 @@ uint16_t System::event() {
                 stop("a wait for an event, and nothing can bring it");
                 return 0;
             }
-            m_event = false;
+            m_self.line = false;
             m_self.wait = Wait::Event;
             return 0;
         }
-        // Nobody else is awake who could wait for one of these.
+        // Bit 15 is for all that wait for the value, or else only one of them goes on.
         case Signl:
             e->value = add(old, e->onSignal);
+            wakeFor(*e, d[1] & 0x8000);
             return 0;
         case Pulse:
+            e->value = d[2];
+            wakeFor(*e, d[1] & 0x8000);
+            e->value = old;
             return 0;
         case Set:
-            e->value = d[2];
+        case SetR: {
+            const bool all = d[1] & 0x8000;
+            e->value = function == Set ? d[2] : add(old, d[2]);
             d[1] = old;
+            wakeFor(*e, all);
             return 0;
-        case SetR:
-            e->value = add(old, d[2]);
-            d[1] = old;
-            return 0;
+        }
     }
     return 0;
 }

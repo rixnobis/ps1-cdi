@@ -147,7 +147,7 @@ class System {
         bool directory, raw;
         uint8_t links;  // so many path numbers of processes are this one
     };
-    enum class Wait : uint8_t { Nothing, Until, Event, Call, Boot };
+    enum class Wait : uint8_t { Nothing, Until, Event, Call, Boot, Child, Dead };
     struct Play {
         Path* path;  // null when there is none
         uint32_t control, sector, first, began;
@@ -173,7 +173,7 @@ class System {
         uint32_t hidden;    // one bit for each that another one has replaced
         uint16_t links;
     };
-    static constexpr unsigned c_signals = 32, c_paths = 32, c_depth = 3, c_traps = 16;
+    static constexpr unsigned c_signals = 32, c_paths = 32, c_others = 5, c_traps = 16;
     // What a process has linked to one of its TRAP instructions.
     struct Trap {
         enum Kind : uint8_t { None, Module, Math, Library } kind;
@@ -182,8 +182,14 @@ class System {
     static constexpr uint8_t c_closed = 0xff;
     struct Process {
         m68k::State cpu;  // while it is not awake
-        uint16_t id;
+        uint16_t id;      // 0 for none
+        uint16_t parent;  // 0 when that one is gone
+        uint16_t priority, age, status;
         Wait wait;
+        bool queued;     // it could run, and waits for its turn
+        bool killed;
+        bool line;       // the display has reached a line with an interrupt since the wait began
+        uint32_t tried;  // when a call was last made again
         bool awake;     // by a signal that does only that
         bool forever;   // a sleep without an end
         uint16_t call;  // the one that has to be made again
@@ -194,6 +200,9 @@ class System {
         unsigned working, execution;  // the current directories
         uint8_t path[c_paths];        // in m_open
         Trap trap[c_traps];           // the one of number 0 is never used
+        // Of a call that has to be made again, while another process runs. See the members of these names.
+        Path boot;
+        uint32_t progress, work, searched, loaded, room;
     };
     struct Table {
         uint32_t at;  // 0 when free
@@ -229,7 +238,8 @@ class System {
     Status step(int32_t& instructions);
     void lineReached();
     void stop(const char* what);
-    bool range(uint32_t at, uint32_t size) const { return at - Guest::low <= Guest::size && Guest::size - (at - Guest::low) >= size; }
+    // Nothing is fine at any address.
+    bool range(uint32_t at, uint32_t size) const { return !size || (at - Guest::low <= Guest::size && Guest::size - (at - Guest::low) >= size); }
 
     // memory.cpp
     void resetMemory();
@@ -308,12 +318,19 @@ class System {
     void clear(Process&);
     void exit(uint16_t status);
     Process* process(uint32_t id);
+    bool several() const;
+    bool ready(const Process&);
+    bool eventCame(const Process&);
+    bool anyReady();
+    void enqueue(Process&);
+    bool schedule();
+    void switchTo(Process&);
 
     // blackbox.cpp
     static constexpr uint16_t c_event = 0x2000;  // the codes of what is no call: signal, play, its end, a missed field
     struct Record {
         uint32_t time, last, d0, d1, d2, more;  // the first and the last time, and registers
-        uint16_t code, count, error;
+        uint16_t code, count, error, process;
     };
     static constexpr unsigned c_records = 112;
     Record m_box[c_records] = {}, *m_recording = m_box;
@@ -400,6 +417,7 @@ class System {
     Error event();
     bool waited();
     bool wakeable() const;
+    void wakeFor(Event&, bool all);
 
     // play.cpp
     Error startPlay(Path& path);
@@ -437,7 +455,6 @@ class System {
     Error without(const char* name, uint32_t function = 0xffff);
 
     Error sleep();
-    bool alone();
     Error begin(uint32_t module, const char* parameters);
 
     // Signals. They wait in a queue until the program may take them: between two of
@@ -445,7 +462,8 @@ class System {
     static constexpr Error c_restored = 0xfffe;  // the registers are right already
     static constexpr Error c_carry = 0xfffd;     // an error without a number, by the carry alone
     void send(uint16_t signal, uint16_t process);
-    bool signaled() const { return m_self.awake || (m_self.signals && !m_self.masked); }
+    static bool signaled(const Process& p) { return p.killed || p.awake || (p.signals && !p.masked); }
+    bool signaled() const { return signaled(m_self); }
     void intercept();
     Error returnFromIntercept();
 
@@ -463,7 +481,7 @@ class System {
     uint16_t m_told = 0;  // the line signal, when it was printed
     uint32_t m_lowReads = 0, m_mathNotes = 0, m_calls = 0, m_instructions = 0, m_exitCode = 0;
     uint16_t m_lineSignal = 0, m_lineCount = 0, m_lineOwner = 0;
-    bool m_shown = false, m_trace = false, m_stopped = false, m_exited = false, m_event = false;
+    bool m_shown = false, m_trace = false, m_stopped = false, m_exited = false;
     int m_lines = 240;
 
     static constexpr unsigned c_blocks = 128, c_files = 16, c_open = 48, c_modules = 32, c_tables = 32, c_pointers = 2, c_maps = 32, c_alarms = 16, c_events = 16;
@@ -476,9 +494,10 @@ class System {
     uint8_t m_nvr[c_nvrSize];  // one file behind the other
     Path m_open[c_open];
     ModuleFile m_modules[c_modules];
-    Process m_self = {}, m_child = {};  // the child has no number when there is none
-    Process m_parents[c_depth];         // all of them wait
-    unsigned m_depth = 0;
+    Process m_self = {};  // the one that runs, or the last one that did
+    Process m_others[c_others];
+    uint16_t m_reader = 0;  // the process that is in the middle of a call for the disc
+    uint32_t m_slice = 0;   // when the one that runs began
     uint16_t m_nextId = 0;
     uint32_t m_loaded = 0, m_room = 0;  // where a file is being loaded to, and how much fits there
     uint8_t m_parameters[1024];

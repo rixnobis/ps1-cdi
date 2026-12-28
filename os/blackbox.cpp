@@ -43,7 +43,7 @@ void System::record(uint16_t code, uint32_t d0, uint32_t d1, uint32_t d2, uint32
     for (unsigned i = 0; i < 10; i++) {
         one = one == m_box ? m_box + c_records - 1 : one - 1;
         Record& r = *one;
-        if (r.code == code && r.d0 == d0 && r.d1 == d1 && r.d2 == d2 && r.more == more && r.count) {
+        if (r.code == code && r.d0 == d0 && r.d1 == d1 && r.d2 == d2 && r.more == more && r.count && r.process == m_self.id) {
             if (r.count != 0xffff) r.count++;
             r.last = now;
             m_recording = &r;
@@ -52,7 +52,7 @@ void System::record(uint16_t code, uint32_t d0, uint32_t d1, uint32_t d2, uint32
     }
     m_recording = &m_box[m_recorded];
     m_recorded = m_recorded + 1 == c_records ? 0 : m_recorded + 1;
-    *m_recording = {now, now, d0, d1, d2, more, code, 1, 0};
+    *m_recording = {now, now, d0, d1, d2, more, code, 1, 0, m_self.id};
 }
 
 void System::blackBox(const char* why) {
@@ -71,6 +71,15 @@ void System::blackBox(const char* why) {
     if (m_cpu.pc - m_self.module < Guest::size) line.text(" (module + ").hex(m_cpu.pc - m_self.module).put(')');
     line.text(", ").dec(m_calls).text(" calls, largest free piece ").hex(largest());
     say(line.c_str());
+    for (const auto& p : m_others) {
+        if (!p.id) continue;
+        static const char* const c_waits[] = {"can run", "sleeps", "waits for an event", "is in a call", "", "waits for a child", "has ended"};
+        line = {};
+        line.text("process ").dec(p.id).put(' ').text(c_waits[int(p.wait)]).text(", priority ").dec(p.priority).text(", pc ").hex(p.cpu.pc);
+        if (p.cpu.pc - p.module < Guest::size) line.text(" (module + ").hex(p.cpu.pc - p.module).put(')');
+        if (p.wait == Wait::Event) line.text(", event ").hex(p.cpu.d[0]).text(" from ").hex(p.cpu.d[2]).text(" to ").hex(p.cpu.d[3]);
+        say(line.c_str());
+    }
     line = {};
     line.text("without:");
     for (const auto& w : m_without) {
@@ -118,6 +127,7 @@ void System::blackBox(const char* why) {
         line = {};
         time(line, r.time);
         line.put(' ');
+        if (m_nextId > 3) line.dec(r.process).put(' ');
         char name[12];
         const CallInfo* const info = callInfo(r.code);
         libraryName(r.code & 0xfff, name);

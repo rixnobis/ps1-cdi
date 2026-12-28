@@ -24,9 +24,10 @@ It is early. What works today, checked on a SCPH-1001 if not said otherwise:
   console this ran with the track in memory, from the drive only in PCSX-Redux;
 - the ADPCM sound that a program plays that way or out of its memory (sound maps, `SS_SM` and `SS_SD`), at 37800 and 18900 Hz, with 4 and 8 bits, stereo and mono (`tests/song.s`). The
   sound chip's voices take the same kind of data in another order, so nothing is decoded;
-- a second process that shows something while the first one waits for it (`F$Fork`, `F$Wait`, `F$Chain`), and program modules by
+- several processes at the same time (`F$Fork`, `F$Wait`, `F$Chain`, `F$SPrior`), which take turns by priority and age as in the OS-9 manual,
+  also in the middle of a loop (`tests/tasks.s`); up to six of them. And program modules by
   their names (`F$Load`, `F$Link`, `F$UnLoad`), where the higher revision of two replaces the other. Two foxes take turns that
-  way (`tests/family.py`). Processes that run at the same time are not there;
+  way (`tests/family.py`);
 - trap handlers that a program brings itself (`F$TLink`, `tests/traps.s`), linked at the start or by the first call;
 - what programs look up in the kernel's memory: the system globals (`F$SetSys`, or the pointer at address 0), the module
   directory and the descriptor of their process, as far as they are documented. The modules of the player itself are in there with a name only;

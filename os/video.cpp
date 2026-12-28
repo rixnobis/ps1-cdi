@@ -56,7 +56,6 @@ void System::resetVideo() {
     m_cursor = {};
     // A program that never loads the display parameters gets plain pixels.
     for (auto& p : m_display.plane) p.hold = p.repeat = 1;
-    m_event = false;
     for (auto& p : m_pointers) p = {384, 280, 0, 0, 0, 0, 0};
 }
 
@@ -366,7 +365,8 @@ void System::missedField() {
 }
 
 void System::lineReached() {
-    m_event = true;
+    m_self.line = true;
+    for (auto& p : m_others) p.line = true;
     if (m_lineSignal && m_lineCount-- == 0) {
         send(m_lineSignal, m_lineOwner);
         m_lineSignal = 0;
