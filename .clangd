@@ -1,0 +1,24 @@
+# compile_flags.txt has the flags for the PlayStation. clangd asks this compiler for its headers
+# only when started with --query-driver, see .vscode/settings.json.
+If:
+  PathExclude: host/.*
+CompileFlags:
+  Compiler: mipsel-none-elf-g++
+---
+# These run on the PC.
+If:
+  PathMatch: host/.*
+CompileFlags:
+  Remove: [-march=*, -mabi=*, -ffreestanding, -fno-builtin]
+  Add: [-DM68K_HOST]
+---
+If:
+  PathMatch: host/(vectors|real|tables)\.cpp
+CompileFlags:
+  Remove: [-DM68K_JIT]
+---
+# Translated code has 32-bit addresses in it.
+If:
+  PathMatch: host/(jit\.cpp|run\.cpp|mips\.hh)
+CompileFlags:
+  Add: [-m32, -nostdinc++]

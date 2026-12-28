@@ -10,3 +10,4 @@ tests/fox.png
 __pycache__/
 tests/aurora.png
 tests/iris.pic
+.cache/
