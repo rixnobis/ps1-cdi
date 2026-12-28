@@ -133,6 +133,8 @@ struct Display {
     void flush();
     void newSet();
     bool same(int lines) const;
+    bool settled() const;
+    uint32_t flags() const { return backdrop | frontB << 8 | mix << 9 | twoMattes << 10 | upperBanks << 11; }
     bool nothingNew(int path, uint32_t instruction) const;
     int skipPlain(int line, int lines, int width);
     int walkPlain(int path, int line, int lines, int width);
@@ -162,6 +164,11 @@ struct Display {
     uint32_t m_matte[8];     // the registers
     uint16_t m_set;          // the last set
     bool m_matteChanged;
+    // The registers as the last field found them.
+    struct {
+        Plane plane[2];
+        uint32_t flags, matte[8], clut[256];
+    } m_before;
 };
 
 }  // namespace cdi

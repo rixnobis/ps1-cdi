@@ -142,6 +142,9 @@ PICTURE_CODE int Display::walkPlain(int path, int line, int lines, int width) {
     if (row && !fits(row, lines - line)) return line;
     uint32_t clean = 0;  // nobody wrote to the rows below this address
     for (; start < end; start++) {
+        // Also for a line at which this stops: the one above it may be looked at again in this field, and its link
+        // is here.
+        *rows = row;
         if (row) {
             const uint32_t known = *idle;
             uint32_t next = row + 32;
@@ -195,7 +198,7 @@ PICTURE_CODE int Display::walkPlain(int path, int line, int lines, int width) {
             } else {
                 // From the last field, as it was the same row.
                 if (known & 1) at = *start;
-                if ((known & 2) && start + 1 < end) {
+                if ((known & 2) && start + 1 < this->start[path] + m_lines) {
                     next = rows[1];
                     if (next && !fits(next, end - start - 1)) break;
                 }
@@ -204,10 +207,9 @@ PICTURE_CODE int Display::walkPlain(int path, int line, int lines, int width) {
             sameCount += again && lastStart == at && (start + 1 == end || lastNext == next);
 #endif
             if (next != row + 32) clean = 0;
-            *rows = row;
             row = next;
         } else {
-            *idle = *rows = 0;
+            *idle = 0;
         }
         idle++;
         rows++;
@@ -332,6 +334,33 @@ bool Display::same(int lines) const {
     return true;
 }
 
+// By words, four at a time: the C library's way with bytes takes several lines of the screen for this.
+PICTURE_CODE static void copyWords(uint32_t* to, const uint32_t* from, int count) {
+    for (const uint32_t* const end = from + count; from < end; from += 4, to += 4) {
+        const uint32_t a = from[0], b = from[1], c = from[2], d = from[3];
+        to[0] = a;
+        to[1] = b;
+        to[2] = c;
+        to[3] = d;
+    }
+}
+static bool equalWords(const uint32_t* a, const uint32_t* b, int count) {
+    for (int i = 0; i < count; i++) {
+        if (a[i] != b[i]) return false;
+    }
+    return true;
+}
+
+// What a field leaves in the registers is there at the start of the next one. The tables make the same picture
+// again only if that's the same for both.
+bool Display::settled() const {
+    for (int i = 0; i < 2; i++) {
+        if (__builtin_memcmp(&plane[i], &m_before.plane[i], sizeof(Plane))) return false;
+    }
+    if (flags() != m_before.flags) return false;
+    return equalWords(m_matte, m_before.matte, 8) && equalWords(clut, m_before.clut, 256);
+}
+
 PICTURE_CODE bool Display::run(int lines, int width, Sink& sink) {
     m_sink = &sink;
     m_first = m_line = 0;
@@ -341,7 +370,7 @@ PICTURE_CODE bool Display::run(int lines, int width, Sink& sink) {
 #ifdef NOAGAIN  // to measure what a picture costs that changes in every field
     if (false)
 #else
-    if (same(lines) && sink.again(*this))
+    if (same(lines) && settled() && sink.again(*this))
 #endif
     {
         return m_signaled;
@@ -353,6 +382,10 @@ PICTURE_CODE bool Display::run(int lines, int width, Sink& sink) {
         }
     }
     m_lines = lines;
+    __builtin_memcpy(m_before.plane, plane, sizeof(plane));
+    m_before.flags = flags();
+    copyWords(m_before.matte, m_matte, 8);
+    copyWords(m_before.clut, clut, 256);
     for (int i = 0; i < 2; i++) {
         Plane& p = plane[i];
         m_field[i] = p.field;

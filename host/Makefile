@@ -14,7 +14,7 @@ $(OUT)/runtight: run.cpp $(CORE) $(JIT) $(OS) $(HEADERS)
 	@mkdir -p $(OUT)
 	$(CC32) $(CXXFLAGS) -DM68K_JIT -DARENA=14336 -o $@ run.cpp $(CORE) $(JIT) $(OS)
 
-all: $(OUT)/vectors $(OUT)/run $(OUT)/jit $(OUT)/runjit $(OUT)/real $(OUT)/runtight
+all: $(OUT)/vectors $(OUT)/run $(OUT)/jit $(OUT)/runjit $(OUT)/real $(OUT)/runtight $(OUT)/tables
 
 $(OUT)/vectors: vectors.cpp $(CORE) $(HEADERS)
 	@mkdir -p $(OUT)
@@ -33,7 +33,12 @@ $(OUT)/real: real.cpp ../os/real.cpp ../os/real.hh
 	@mkdir -p $(OUT)
 	$(CXX) $(CXXFLAGS) -o $@ real.cpp ../os/real.cpp
 
+$(OUT)/tables: tables.cpp ../os/display.cpp $(HEADERS)
+	@mkdir -p $(OUT)
+	$(CXX) $(CXXFLAGS) -o $@ tables.cpp ../os/display.cpp
+
 check: all
+	$(OUT)/tables
 	$(OUT)/real
 	$(OUT)/vectors $(VECTORS)/v1/*.json.bin
 	$(OUT)/jit vectors $(VECTORS)/v1/*.json.bin

@@ -155,7 +155,8 @@ says every two seconds what the time went to, in scanlines.
 - `host/`: the PC program, and `vectors`, which runs the user-mode half of
   [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000): 158659 instructions, and all of them end with the
   right registers, memory and flags. `jit` does the same with the translator, on a small interpreter for the console's
-  CPU, and compares the two on random programs; `runjit` is `run` with the translator. `make -C host check
+  CPU, and compares the two on random programs; `runjit` is `run` with the translator. `tables` compares the
+  way through the line tables that skips what is known with a plain one, over random tables. `make -C host check
   VECTORS=<checkout>` runs the checks.
 
 ## Sources
