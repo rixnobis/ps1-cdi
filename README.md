@@ -136,7 +136,8 @@ pcsx-redux -iso disc.cue -loadexe cdi.ps-exe -run
 ```
 
 or open the image with `File` / `Open Disk Image` and then the loader with `File` / `Open Binary`. The image has to be a `.bin` of whole
-sectors, 2352 bytes each, alone or with its `.cue`; a CHD is not read. If its `.cue` says `CDI/2352` for a track, change that to `MODE2/2352`. When a program wants something that is not there,
+sectors, 2352 bytes each, alone or with its `.cue`; a CHD is not read. A `.cue` that says
+`CDI/2352` for a track needs a PCSX-Redux development build from December 27, 2026 or later; for an older one, change that to `MODE2/2352`. When a program wants something that is not there,
 the loader stops, and the first lines on the screen say what: the name and number of the system call with its registers, or the group and
 number of a function. Things that a program can do without are left out, with a line about it, and
 the list of them comes with the stop. `cdi-trace.ps-exe` prints the system calls before that, on the debug output, with the time in seconds; one that looks like one of the last ones is only counted. `cdi-speed.ps-exe` (`EXTRA=-DSTATS`)
