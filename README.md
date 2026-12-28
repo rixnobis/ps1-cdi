@@ -106,6 +106,12 @@ This makes `cdi.ps-exe` with the module built in. Without `MODULE` it takes `tes
 `tests/hello.s`. The toolchain is the one of [nugget](https://github.com/pcsx-redux/nugget). `make EXTRA=-DTRACE` prints
 every system call on the debug output, and `make INTERPRETER=1` leaves the translator out.
 
+clangd works without setting anything up: `compile_flags.txt` and `.clangd` have the flags. It needs the submodules,
+`mipsel-none-elf-g++` on `PATH` (a link to `mipsel-linux-gnu-g++` with that name will do),
+and an editor that passes `--query-driver=**/mipsel-*-g*` to clangd, as `.vscode/` does.
+`ps1/main.cpp` includes the module, which the first `make` turns into a header, and two files in `host/` need the headers
+of a 32-bit C library.
+
 `make DISC=1` leaves the module out, and the loader starts what is on the disc in the drive. `tools/mkdisc.py` makes such a
 disc. It needs an ordinary Python 3:
 

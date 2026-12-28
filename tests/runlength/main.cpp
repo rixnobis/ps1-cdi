@@ -44,7 +44,7 @@ SOFTWARE.
 
 typedef m68k::GuestBus Guest;
 uint32_t Guest::low, Guest::size;
-uint8_t Guest::written[4096];
+uint8_t Guest::written[Guest::c_blocks];
 
 namespace {
 
