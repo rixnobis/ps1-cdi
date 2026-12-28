@@ -237,6 +237,7 @@ class System {
     uint32_t allocate(uint32_t size) { return allocate(size, m_self.id); }
     void releaseAll(uint16_t owner);
     uint32_t largest() const;
+    void trim(uint32_t at, uint32_t size);
     bool release(uint32_t at);
     uint32_t extend(uint32_t at, uint32_t size);
 
@@ -289,6 +290,8 @@ class System {
     bool runs(const ModuleFile&);
     bool constant(uint32_t at) const;
     Error unload();
+    Error tooLarge(const char* what, uint32_t size);
+    Error readModules(uint32_t& size);
     Error loadFile(const char* name, unsigned from);
     static Error initialize(uint32_t module, uint32_t base, uint32_t total);
     Error start(Process&, uint32_t module, uint32_t extra, uint32_t parameters);
@@ -472,7 +475,7 @@ class System {
     Process m_parents[c_depth];         // all of them wait
     unsigned m_depth = 0;
     uint16_t m_nextId = 0;
-    uint32_t m_loaded = 0;
+    uint32_t m_loaded = 0, m_room = 0;  // where a file is being loaded to, and how much fits there
     uint8_t m_parameters[1024];
     Table m_tables[c_tables];
     Pointer m_pointers[c_pointers];

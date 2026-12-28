@@ -386,7 +386,7 @@ constexpr uint32_t c_arenaWords = ARENA;
 #elif !defined(DISC) || defined(TRACK)
 constexpr uint32_t c_arenaWords = 56 * 1024;  // the program is in it too
 #elif defined(STATS)
-constexpr uint32_t c_arenaWords = 58 * 1024;
+constexpr uint32_t c_arenaWords = 57 * 1024;
 #else
 constexpr uint32_t c_arenaWords = 60 * 1024;
 #endif

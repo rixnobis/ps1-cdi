@@ -11,6 +11,8 @@
         .equ    I_GetStt, 0x8d
         .equ    I_Close, 0x8f
         .equ    F_Exit, 0x06
+        .equ    F_Load, 0x01
+        .equ    F_SRqMem, 0x28
         .equ    SS_Size, 2
         .equ    SS_Pos, 5
         .equ    SS_EOF, 6
@@ -47,6 +49,11 @@
         lea     (\name,%pc),%a0
         moveq   #\mode,%d0
         os      I_Open
+        .endm
+        .macro  load name
+        lea     (\name,%pc),%a0
+        moveq   #1,%d0
+        os      F_Load
         .endm
         .macro  close
         move.w  (path,%a6),%d0
@@ -227,6 +234,19 @@ start:  clr.w   (failed,%a6)
         os      I_Read
         want    244, "I$Read refuses form 2"
 
+| Files that are larger than the memory, or have sectors nobody can read, behind their modules.
+        load    behind
+        want    0, "F$Load of a file with 2 MB behind its module"
+        move.l  (4,%a2),%d3
+        equal   %d3, 126, "  and that is the module"
+        move.l  #0x80000,%d0
+        os      F_SRqMem
+        want    0, "  and the rest of the memory is free"
+        load    form2
+        want    0, "F$Load of a file with form 2 behind its module"
+        load    large
+        want    207, "F$Load refuses a module that is too large"
+
         moveq   #0,%d1
         move.w  (failed,%a6),%d1
         bne     7f
@@ -278,6 +298,9 @@ raw:    .asciz  "/cd@"
 one:    .asciz  "/cd/MIXED/ONE"
 two:    .asciz  "/cd/MIXED/TWO"
 realtime: .asciz "/cd/MIXED/REALTIME"
+behind: .asciz  "/cd/LOAD/BEHIND"
+form2:  .asciz  "/cd/LOAD/FORM2"
+large:  .asciz  "/cd/LOAD/LARGE"
 name:   .asciz  "files"
         .balign 2
 end:

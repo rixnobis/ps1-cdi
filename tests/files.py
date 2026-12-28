@@ -9,10 +9,26 @@ here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(here, '..', 'tools'))
 import mkdisc  # noqa: E402
 
+hello = open(os.path.join(here, 'hello.mod'), 'rb').read()
+
+
+# The header of a module with a size that no player has memory for.
+def large(size):
+    h = bytearray(hello[:0x2e])
+    h[4:8] = struct.pack('>I', size)
+    parity = 0xffff
+    for i in range(0, 0x2e, 2):
+        parity ^= h[i] << 8 | h[i + 1]
+    return (h + struct.pack('>H', parity)).ljust(size, b'\0')
+
+
 files = [('FILES', open(os.path.join(here, 'files.mod'), 'rb').read()),
          ('TEXT/HELLO.TXT', b'This is the first line of a text on the disc.\rAnd this is the last one.\r'),
          ('DATA/NUMBERS.BIN', struct.pack('>65536H', *range(65536))),
-         ('MIXED/MIX', b'x' * 2048 * 9)]
+         ('MIXED/MIX', b'x' * 2048 * 9),
+         ('LOAD/BEHIND', hello + b'behind' * 350000),
+         ('LOAD/FORM2', mkdisc.sectors(hello) + [mkdisc.sector(b'', 0x64)] * 3),
+         ('LOAD/LARGE', large(1500000))]
 files += [('MANY/FILE.%03d' % i, b'%d\r' % i) for i in range(100)]
 
 

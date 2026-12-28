@@ -96,6 +96,27 @@ uint32_t System::extend(uint32_t at, uint32_t size) {
     return 0;
 }
 
+// Gives the end of a block back.
+void System::trim(uint32_t at, uint32_t size) {
+    size = (size + 15) & ~15;
+    for (unsigned i = 0; i < m_blockCount; i++) {
+        Block& b = m_blocks[i];
+        if (!b.used || b.at != at) continue;
+        if (!size || size >= b.size) return;
+        const uint32_t less = b.size - size;
+        if (i + 1 < m_blockCount && !m_blocks[i + 1].used) {
+            m_blocks[i + 1].at -= less;
+            m_blocks[i + 1].size += less;
+        } else {
+            if (m_blockCount == c_blocks) return;
+            for (unsigned j = m_blockCount++; j > i + 1; j--) m_blocks[j] = m_blocks[j - 1];
+            m_blocks[i + 1] = {at + size, less, false};
+        }
+        b.size = size;
+        return;
+    }
+}
+
 // All that a process has, when it ends, and with that the tables and maps in it.
 void System::releaseAll(uint16_t owner) {
     for (unsigned i = 0; i < m_blockCount;) {

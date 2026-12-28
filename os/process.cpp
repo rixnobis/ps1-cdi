@@ -177,7 +177,52 @@ bool System::constant(uint32_t at) const {
     return false;
 }
 
-// Reads a file with modules from the disc. The first of them is at m_loaded then.
+// Says at the start of a disc what there wasn't enough memory for.
+uint16_t System::tooLarge(const char* what, uint32_t size) {
+    if (m_self.wait == Wait::Boot || m_trace) {
+        // While a file is read, that piece is its own.
+        const uint32_t free = m_boot.kind == Kind::Closed || m_room < largest() ? largest() : m_room;
+        Line<160> line;
+        line.text("Not enough memory: ").dec(size).text(" bytes for ").text(what).text(", the largest free piece has ").dec(free);
+        note(line.text(", the file ").dec(m_boot.size).c_str());
+    }
+    return error::MemoryFull;
+}
+
+// Reads the modules at the start of a file, one after the other. Behind them it may have something
+// else, which can be larger than all of the memory.
+uint16_t System::readModules(uint32_t& size) {
+    constexpr uint32_t c_header = 0x30;
+    const uint32_t file = m_boot.size, room = file < m_room ? file : m_room;
+    uint32_t end = 0;
+    while (file - end >= c_header) {
+        if (room - end < c_header) return tooLarge("the next module", c_header);
+        Error e = readDisc(m_boot, m_loaded, end + c_header, false);
+        // Sectors for real-time reading, and not a drive that gave up.
+        if (e == error::ReadError && end && m_streaming) break;
+        if (e) return e;
+        const uint32_t module = m_loaded + end;
+        uint32_t parity = 0;
+        for (uint32_t i = 0; i < c_header; i += 2) parity ^= Guest::get16(module + i);
+        const uint32_t has = Guest::get32(module + M_Size);
+        if (Guest::get16(module) != 0x4afc || parity != 0xffff || has < c_header || has > file - end) {
+            if (end) break;
+            size = c_header;  // for check(), which knows what is wrong
+            return 0;
+        }
+        if (has > room - end) return tooLarge("a module", has);
+        e = readDisc(m_boot, m_loaded, end + has, false);
+        if (e) return e;
+        end += has;
+        if (end & 1 && end < file) end++;
+        if (end > room) end = room;
+    }
+    size = end;
+    if (m_trace && end < file) note(Line<64>().text("  ").dec(file - end).text(" bytes behind the modules").c_str());
+    return 0;
+}
+
+// Loads a file with modules from the disc. The first of them is at m_loaded then.
 uint16_t System::loadFile(const char* name, unsigned from) {
     if (m_boot.kind == Kind::Closed) {
         Path path;
@@ -189,14 +234,21 @@ uint16_t System::loadFile(const char* name, unsigned from) {
         }
         if (const Error e = find(name, from, path, number)) return e;
         if (path.directory) return error::NoAccess;
-        m_loaded = allocate(path.size, 0);
-        if (!m_loaded) return error::MemoryFull;
+        const uint32_t free = largest();
+        m_room = path.size < free ? path.size : free;
+        m_loaded = allocate(m_room, 0);
+        m_boot.size = path.size;
+        if (!m_loaded) return tooLarge("a file", path.size);
         m_boot = path;
         m_progress = 0;
     }
-    Error e = readDisc(m_boot, m_loaded, m_boot.size, false);
+    uint32_t size = 0;
+    Error e = readModules(size);
     if (e == c_again) return e;
-    if (!e) e = addModules(m_loaded, m_boot.size);
+    if (!e) {
+        trim(m_loaded, size);
+        e = addModules(m_loaded, size);
+    }
     if (e) {
         release(m_loaded);
     } else if (fileOf(m_loaded)->hidden & 1) {
@@ -260,10 +312,10 @@ uint16_t System::start(Process& p, uint32_t module, uint32_t extra, uint32_t len
 
     // The data area, the stack above it, and the parameters on top.
     const uint32_t entry = be32(module + M_Entry), data = be32(module + M_Data), stack = be32(module + M_Stack);
-    if (data > Guest::size || stack > Guest::size || extra > Guest::size) return error::MemoryFull;
+    if (data > Guest::size || stack > Guest::size || extra > Guest::size) return tooLarge("data and stack", data > stack ? data : stack);
     const uint32_t total = (data + stack + extra + length + 256 + 15) & ~15;
     const uint32_t base = allocate(total, p.id);
-    if (!base) return error::MemoryFull;
+    if (!base) return tooLarge("data and stack", total);
     if (const Error e = initialize(module, base, total)) return e;
 
     const uint32_t top = base + total, text = (top - length) & ~1;

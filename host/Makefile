@@ -8,6 +8,7 @@ OS = $(wildcard ../os/*.cpp)
 HEADERS = $(wildcard *.hh ../m68k/*.hh ../os/*.hh)
 # Translated code has 32-bit addresses in it. Works without a 32-bit libstdc++.
 CC32 = gcc -m32 -no-pie -nostdinc++ -fno-threadsafe-statics -x c++
+.DEFAULT_GOAL = all
 
 # With little room for translations, so that they have to give way all the time.
 $(OUT)/runtight: run.cpp $(CORE) $(JIT) $(OS) $(HEADERS)
