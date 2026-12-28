@@ -149,7 +149,7 @@ says every two seconds what the time went to, in scanlines.
   what it can't do: divisions, decimal arithmetic, `ADDX` and `SUBX`, `ROXL` and `ROXR`, and some rare ones.
 - `os/`: modules, memory, paths and system calls.
 - `ps1/`: the PlayStation program.
-- `tests/`: program modules with their sources: `hello`, `fox`, `aurora`, `iris`, `scenes`, and `files`, which checks 34 things about reading from a disc
+- `tests/`: program modules with their sources: `hello`, `fox`, `aurora`, `iris`, `scenes`, and `files`, which checks 39 things about reading from a disc
   that `files.py` makes for it, and `play` with `play.py`, for reading in real time. `song`, with a disc by `song.py`, plays music that is made there too, and
   `maps` with `maps.py` does the same with sound effects from its memory, and checks their times. `ring` with `ring.py` takes pictures out of three buffers in turn at the speed of the disc, as an animation does, and `stall` is the same one with
   pauses that make it too slow for that. `phases` has more code than there is room for in translation. And `runlength`, which checks and measures the run-length code on the console.

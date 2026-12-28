@@ -28,19 +28,38 @@ SOFTWARE.
 
 namespace cdi {
 
-// First fit over a sorted list that covers all of guest memory.
+// First fit over a sorted list that covers all of guest memory. A player has two banks of 512 KB, one for
+// each plane, and programs count on it: one may take all there is of a bank, and then want something in the
+// other one. Here each bank is half of what there is, some more than on a player. A block that is always
+// used keeps the free ones of the two apart.
 
 void System::resetMemory() {
-    m_blocks[0] = {Guest::low + Guest::c_guard, Guest::size - 2 * Guest::c_guard, false};
-    m_blockCount = 1;
+    const uint32_t from = Guest::low + Guest::c_guard, end = Guest::low + Guest::size - Guest::c_guard;
+    m_border = (Guest::low + Guest::size / 2) & ~15;
+    m_blocks[0] = {from, m_border - from, false, 0};
+    m_blocks[1] = {m_border, 16, true, 0xffff};
+    m_blocks[2] = {m_border + 16, end - m_border - 16, false, 0};
+    m_blockCount = 3;
 }
 
-uint32_t System::allocate(uint32_t size, uint16_t owner) {
+// With any color it's the bank that has more free in all, and the other one if that has no such piece.
+uint32_t System::allocate(uint32_t size, uint16_t owner, uint32_t color) {
+    if (color == c_bankA || color == c_bankB) return allocateIn(size, owner, color == c_bankB);
+    uint32_t free[2] = {0, 0};
+    for (unsigned i = 0; i < m_blockCount; i++) {
+        if (!m_blocks[i].used) free[m_blocks[i].at >= m_border] += m_blocks[i].size;
+    }
+    const bool bank = free[1] > free[0];
+    const uint32_t at = allocateIn(size, owner, bank);
+    return at ? at : allocateIn(size, owner, !bank);
+}
+
+uint32_t System::allocateIn(uint32_t size, uint16_t owner, bool bank) {
     if (size == 0 || size > Guest::size) return 0;
     size = (size + 15) & ~15;
     for (unsigned i = 0; i < m_blockCount; i++) {
         Block& b = m_blocks[i];
-        if (b.used || b.size < size) continue;
+        if (b.used || b.size < size || (b.at >= m_border) != bank) continue;
         if (b.size != size) {
             if (m_blockCount == c_blocks) return 0;
             for (unsigned j = m_blockCount++; j > i + 1; j--) m_blocks[j] = m_blocks[j - 1];
@@ -54,9 +73,10 @@ uint32_t System::allocate(uint32_t size, uint16_t owner) {
     return 0;
 }
 
-uint32_t System::largest() const {
+uint32_t System::largest(uint32_t color) const {
     uint32_t best = 0;
     for (unsigned i = 0; i < m_blockCount; i++) {
+        if (color == (m_blocks[i].at >= m_border ? c_bankA : c_bankB)) continue;
         if (!m_blocks[i].used && m_blocks[i].size > best) best = m_blocks[i].size;
     }
     return best;

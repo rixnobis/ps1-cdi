@@ -223,7 +223,7 @@ uint16_t System::readModules(uint32_t& size) {
 }
 
 // Loads a file with modules from the disc. The first of them is at m_loaded then.
-uint16_t System::loadFile(const char* name, unsigned from) {
+uint16_t System::loadFile(const char* name, unsigned from, uint32_t color) {
     if (m_boot.kind == Kind::Closed) {
         Path path;
         unsigned number;
@@ -234,9 +234,10 @@ uint16_t System::loadFile(const char* name, unsigned from) {
         }
         if (const Error e = find(name, from, path, number)) return e;
         if (path.directory) return error::NoAccess;
-        const uint32_t free = largest();
+        if (!knownColor(color)) return error::NoRam;
+        const uint32_t free = largest(color);
         m_room = path.size < free ? path.size : free;
-        m_loaded = allocate(m_room, 0);
+        m_loaded = allocate(m_room, 0, color);
         m_boot.size = path.size;
         if (!m_loaded) return tooLarge("a file", path.size);
         m_boot = path;
@@ -304,7 +305,7 @@ uint16_t System::initialize(uint32_t module, uint32_t base, uint32_t total) {
 }
 
 // Fills in a process that is to run a module. It is linked by that. The parameters are in m_parameters.
-uint16_t System::start(Process& p, uint32_t module, uint32_t extra, uint32_t length) {
+uint16_t System::start(Process& p, uint32_t module, uint32_t extra, uint32_t length, uint32_t color) {
     auto be16 = [](uint32_t at) { return Guest::get16(at); };
     auto be32 = [](uint32_t at) { return Guest::get32(at); };
     const uint32_t size = be32(module + M_Size);
@@ -314,7 +315,8 @@ uint16_t System::start(Process& p, uint32_t module, uint32_t extra, uint32_t len
     const uint32_t entry = be32(module + M_Entry), data = be32(module + M_Data), stack = be32(module + M_Stack);
     if (data > Guest::size || stack > Guest::size || extra > Guest::size) return tooLarge("data and stack", data > stack ? data : stack);
     const uint32_t total = (data + stack + extra + length + 256 + 15) & ~15;
-    const uint32_t base = allocate(total, p.id);
+    uint32_t base = allocate(total, p.id, color);
+    if (!base) base = allocate(total, p.id);
     if (!base) return tooLarge("data and stack", total);
     if (const Error e = initialize(module, base, total)) return e;
 
@@ -489,7 +491,7 @@ uint16_t System::link(bool load) {
     if (load) {
         char name[128];
         if (!pathName(m_cpu.a[0], name, sizeof(name), &end)) return error::BadPathName;
-        if (const Error e = loadFile(name, d[0] & 4 ? m_self.execution : m_self.working)) return e;
+        if (const Error e = loadFile(name, d[0] & 4 ? m_self.execution : m_self.working, d[0] & 0x80 ? d[1] : 0)) return e;
         module = m_loaded;
     } else {
         char name[64];

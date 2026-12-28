@@ -32,7 +32,7 @@ namespace {
 
 const CallInfo c_calls[] = {
     {0x00, "F$Link", "d0w a0s"},
-    {0x01, "F$Load", "d0b a0s"},
+    {0x01, "F$Load", "d0b d1 a0s"},
     {0x02, "F$UnLink", "a2"},
     {0x03, "F$Fork", "d0w d1 d2 d3w d4w a0s a1"},
     {0x04, "F$Wait", ""},
@@ -68,7 +68,7 @@ const CallInfo c_calls[] = {
     {0x22, "F$DFork", ""},
     {0x23, "F$DExec", ""},
     {0x24, "F$DExit", ""},
-    {0x25, "F$DatMod", "d0 d1w d2w d3w a0s"},
+    {0x25, "F$DatMod", "d0 d1w d2w d3w d4 a0s"},
     {0x26, "F$SetCRC", "a0"},
     {0x27, "F$SetSys", "d0w d1 d2"},
     {0x28, "F$SRqMem", "d0"},

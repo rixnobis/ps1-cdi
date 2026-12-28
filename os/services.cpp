@@ -233,7 +233,9 @@ uint16_t System::dataModule() {
     const uint32_t data = (0x34 + length + 15) & ~15;
     if (d[0] > Guest::size) return error::MemoryFull;
     const uint32_t size = (data + d[0] + 4 + 15) & ~15, type = d[3] & 0xffff ? d[3] & 0xffff : 0x0400;
-    const uint32_t at = allocate(size, 0);
+    // The color is optional, and nothing says whether d4 has one.
+    uint32_t at = d[4] == c_bankA || d[4] == c_bankB ? allocate(size, 0, d[4]) : 0;
+    if (!at) at = allocate(size, 0);
     if (!at) return error::MemoryFull;
     for (uint32_t i = 0; i < size; i += 2) Guest::put16(at + i, 0);
     Guest::put16(at, 0x4afc);

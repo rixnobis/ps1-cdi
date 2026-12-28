@@ -92,7 +92,9 @@ uint16_t System::createTable(bool lines) {
         t.count = lines && !t.high ? (length + 1) / 2 : length;
         // An FCT has one instruction more, for the link to an LCT.
         const uint32_t size = lines ? t.count * 32 : t.count * 4 + 4;
-        t.at = allocate(size);
+        // A plane reads its tables from its own bank on a player. Here it can have them anywhere.
+        t.at = allocate(size, m_self.id, plane ? c_bankB : c_bankA);
+        if (!t.at) t.at = allocate(size);
         if (!t.at) return error::MemoryFull;
         for (uint32_t n = 0; n < size; n += 4) Guest::put32(t.at + n, c_nop);
         d[0] = i + 1;

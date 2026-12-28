@@ -233,10 +233,14 @@ class System {
 
     // memory.cpp
     void resetMemory();
-    uint32_t allocate(uint32_t size, uint16_t owner);
+    // The colors of memory, VIDEO1 and VIDEO2 in the OS-9 manual. Its SYSRAM, 1, is taken as any.
+    static constexpr uint32_t c_bankA = 0x80, c_bankB = 0x81;
+    static bool knownColor(uint32_t color) { return color <= 1 || color == c_bankA || color == c_bankB; }
+    uint32_t allocate(uint32_t size, uint16_t owner, uint32_t color = 0);
+    uint32_t allocateIn(uint32_t size, uint16_t owner, bool bank);
     uint32_t allocate(uint32_t size) { return allocate(size, m_self.id); }
     void releaseAll(uint16_t owner);
-    uint32_t largest() const;
+    uint32_t largest(uint32_t color = 0) const;
     void trim(uint32_t at, uint32_t size);
     bool release(uint32_t at);
     uint32_t extend(uint32_t at, uint32_t size);
@@ -292,9 +296,9 @@ class System {
     Error unload();
     Error tooLarge(const char* what, uint32_t size);
     Error readModules(uint32_t& size);
-    Error loadFile(const char* name, unsigned from);
+    Error loadFile(const char* name, unsigned from, uint32_t color = 0);
     static Error initialize(uint32_t module, uint32_t base, uint32_t total);
-    Error start(Process&, uint32_t module, uint32_t extra, uint32_t parameters);
+    Error start(Process&, uint32_t module, uint32_t extra, uint32_t parameters, uint32_t color = 0);
     bool takeParameters();
     Error program(uint32_t& module, uint32_t& end);
     Error fork();
@@ -465,6 +469,7 @@ class System {
     static constexpr unsigned c_blocks = 128, c_files = 16, c_open = 48, c_modules = 32, c_tables = 32, c_pointers = 2, c_maps = 32, c_alarms = 16, c_events = 16;
     static constexpr uint32_t c_lineEvent = 0x10001;
     Block m_blocks[c_blocks];
+    uint32_t m_border = 0;  // where bank B begins
     unsigned m_blockCount = 0;
     static constexpr uint32_t c_nvrSize = 8192;
     File m_files[c_files];

@@ -13,6 +13,8 @@
         .equ    F_Exit, 0x06
         .equ    F_Load, 0x01
         .equ    F_SRqMem, 0x28
+        .equ    F_SRtMem, 0x29
+        .equ    F_SRqCMem, 0x5c
         .equ    SS_Size, 2
         .equ    SS_Pos, 5
         .equ    SS_EOF, 6
@@ -82,6 +84,7 @@ module: .word   0x4afc                  | sync
 | The program's data, from a6.
         .equ    path, -0x8000
         .equ    failed, path + 2
+        .equ    block, path + 4
         .equ    buffer, path + 16
         .equ    c_room, 8000
 
@@ -242,10 +245,36 @@ start:  clr.w   (failed,%a6)
         move.l  #0x80000,%d0
         os      F_SRqMem
         want    0, "  and the rest of the memory is free"
+        move.l  %a2,(block,%a6)
         load    form2
         want    0, "F$Load of a file with form 2 behind its module"
         load    large
         want    207, "F$Load refuses a module that is too large"
+
+| All of one plane's memory, and a file in the other's. Before that the 512 KB go back.
+        movea.l (block,%a6),%a2
+        move.l  #0x80000,%d0
+        os      F_SRtMem
+        moveq   #-1,%d0
+        move.l  #0x81,%d1
+        os      F_SRqCMem
+        want    0, "F$SRqCMem of all there is for plane B"
+        moveq   #16,%d0
+        move.l  #0x81,%d1
+        os      F_SRqCMem
+        want    207, "  and then there is no more"
+        lea     (form2,%pc),%a0
+        move.l  #0x81,%d0
+        move.l  #0x80,%d1
+        os      F_Load
+        want    0, "  F$Load to the memory of plane A"
+        move.l  #0x40000,%d0
+        os      F_SRqMem
+        want    0, "  and 256 KB of any"
+        moveq   #16,%d0
+        move.l  #0x90,%d1
+        os      F_SRqCMem
+        want    237, "  but none of a color that isn't there"
 
         moveq   #0,%d1
         move.w  (failed,%a6),%d1

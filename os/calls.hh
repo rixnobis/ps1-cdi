@@ -154,6 +154,7 @@ enum : uint16_t {
     EndOfFile = 211,
     NoAccess = 214,
     BadProcess = 224,
+    NoRam = 237,
     ReadError = 244,
     WriteError = 245,
     WrongType = 249,

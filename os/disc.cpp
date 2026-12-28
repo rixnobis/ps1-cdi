@@ -406,9 +406,10 @@ uint16_t System::boot() {
         while (line.c_str()[length]) length++;
         m_platform.print(line.c_str(), length);
     }
-    // The label has a path name, from the root.
+    // The label has a path name, from the root. The first program goes to bank B, by appendix VII.1.4 of the
+    // Green Book, and so does its data.
     const char* const name = m_program ? m_program : m_application;
-    if (const uint16_t e = loadFile(name, 1)) return e;
+    if (const uint16_t e = loadFile(name, 1, c_bankB)) return e;
     return begin(m_loaded, "");
 }
 

@@ -68,7 +68,7 @@ constexpr unsigned c_residents = sizeof(c_resident) / sizeof(c_resident[0]);
 
 void System::resetGlobals() {
     const uint32_t size = c_globals + c_descriptor + c_processes * 4 + c_entries * c_entry + c_residents * c_header;
-    const uint32_t at = m_globals = allocate(size, 0xffff);
+    const uint32_t at = m_globals = allocate(size, 0xffff, c_bankA);
     for (uint32_t i = 0; i < size; i += 2) Guest::put16(at + i, 0);
     m_descriptor = at + c_globals;
     m_processes = m_descriptor + c_descriptor;

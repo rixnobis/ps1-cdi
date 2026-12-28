@@ -35,7 +35,8 @@ namespace cdi {
 
 uint16_t System::load(const uint8_t* module, uint32_t size, const char* parameters) {
     reset();
-    const uint32_t at = allocate(size, 0);
+    uint32_t at = allocate(size, 0, c_bankB);
+    if (!at) at = allocate(size, 0);
     if (!at) return error::MemoryFull;
     for (uint32_t i = 0; i < size; i++) Guest::put8(at + i, module[i]);
     if (const Error e = addModules(at, size)) return e;
@@ -50,7 +51,7 @@ uint16_t System::begin(uint32_t module, const char* parameters) {
         length++;
     }
     m_parameters[length++] = '\r';
-    const Error e = start(m_self, module, 0, length);
+    const Error e = start(m_self, module, 0, length, c_bankB);
     m_cpu = m_self.cpu;
     listModules();
     return e;
@@ -484,11 +485,11 @@ uint16_t System::dispatch(uint16_t code) {
             return returnFromIntercept();
         case call::SRqMem:
         case call::SRqCMem: {
-            // The two video banks have a color of their own on a CD-i player.
-            // Here all of memory is the same.
+            const uint32_t color = code == call::SRqCMem ? d[1] : 0;
+            if (!knownColor(color)) return error::NoRam;
             uint32_t size = d[0];
-            if (size == 0xffffffff) size = largest();
-            const uint32_t at = allocate(size);
+            if (size == 0xffffffff) size = largest(color);
+            const uint32_t at = allocate(size, m_self.id, color);
             if (!at) return error::MemoryFull;
             d[0] = (size + 15) & ~15;
             a[2] = at;
